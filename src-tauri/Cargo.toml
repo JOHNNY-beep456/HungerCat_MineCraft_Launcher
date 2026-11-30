@@ -1,6 +1,6 @@
 [package]
 name = "hcmcl-tauri"
-version = "0.8.3"
+version = "0.8.3-dev3"
 description = "HungerCat MineCraft Launcher Tauri v2"
 edition = "2021"
 rust-version = "1.77.2"
@@ -45,6 +45,10 @@ des = "0.8"
 cbc = { version = "0.1", features = ["alloc", "block-padding"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# 只读解析 Modrinth App 的 app.db；桌面启动器数据库格式，移动端不引入 SQLite 编译产物。
+rusqlite = { version = "0.43", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
 # 使用当前 Tauri 相同版本的 WebView2 事件接口，限制主页 iframe 自行导航。

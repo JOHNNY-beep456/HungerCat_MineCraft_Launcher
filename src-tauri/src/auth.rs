@@ -671,6 +671,16 @@ fn import_time(account: &Value, field: &str) -> Result<u64> {
     account.get(field).and_then(Value::as_u64).filter(|v| *v <= 9_007_199_254_740_991)
         .ok_or_else(|| "导入账号时间字段无效".into())
 }
+/// 把来源里可表示的皮肤信息带入导入结果；远端档案已给出的字段优先。
+fn import_skin(account: &Value, output: &mut Value) {
+    for field in ["skinUrl", "capeUrl"] {
+        if output.get(field).is_none() { if let Some(url) = texture_url(text(account, field)) { output[field] = json!(url); } }
+    }
+    if output.get("skinModel").is_none() {
+        let model = text(account, "skinModel");
+        if model == "slim" || model == "classic" { output["skinModel"] = json!(model); }
+    }
+}
 fn import_offline(account: &Value) -> Result<Value> {
     let id=uuid(text(account,"id"))?;let player=name(text(account,"name"))?;
     let mut bytes=md5::compute(format!("OfflinePlayer:{player}").as_bytes()).0;
@@ -680,8 +690,10 @@ fn import_offline(account: &Value) -> Result<Value> {
         || account.get("microsoftAuth").is_some() {
         return Err("离线导入账号 UUID 或凭据与名称不匹配".into());
     }
-    Ok(json!({"id":id,"name":player,"authType":"offline","offline":true,"accessToken":"0","refreshToken":"","clientToken":"",
-        "expiresAt":import_time(account,"expiresAt")?,"addedAt":import_time(account,"addedAt")?}))
+    let mut output=json!({"id":id,"name":player,"authType":"offline","offline":true,"accessToken":"0","refreshToken":"","clientToken":"",
+        "expiresAt":import_time(account,"expiresAt")?,"addedAt":import_time(account,"addedAt")?});
+    import_skin(account,&mut output);
+    Ok(output)
 }
 async fn import_microsoft(client: &Client, cancel: &Cancellation, account: &Value, endpoints: ImportEndpoints<'_>) -> Result<Value> {
     let id=uuid(text(account,"id"))?;let added=import_time(account,"addedAt")?;
@@ -696,7 +708,9 @@ async fn import_microsoft(client: &Client, cancel: &Cancellation, account: &Valu
         let data=success(reply,"导入微软账号刷新失败，请重新登录")?;
         let rotated=match data.get("refresh_token") {None=>refresh,Some(value)=>token(value.as_str().unwrap_or(""))?};
         // 刷新可能已经轮换来源令牌；后续失败或取消不代表能撤销该远端变化。
-        microsoft_chain_at(client,cancel,&auth,token(text(&data,"access_token"))?,rotated,Some(added),Some(&id),endpoints.chain).await
+        let mut output=microsoft_chain_at(client,cancel,&auth,token(text(&data,"access_token"))?,rotated,Some(added),Some(&id),endpoints.chain).await?;
+        import_skin(account,&mut output);
+        Ok(output)
     } else {
         let access=token(text(account,"accessToken"))?;
         let data=success(request(client,cancel,endpoints.chain[3],Body::None,Some(&access),10).await?,"导入微软账号档案验证失败")?;
@@ -713,6 +727,7 @@ async fn import_microsoft(client: &Client, cancel: &Cancellation, account: &Valu
                 if list=="skins" {output["skinModel"]=json!(if text(item,"variant").eq_ignore_ascii_case("slim") {"slim"} else {"classic"});}
             }
         }
+        import_skin(account,&mut output);
         Ok(output)
     }
 }
@@ -1461,6 +1476,12 @@ mod tests {
             "accessToken":"0","refreshToken":"","clientToken":"","expiresAt":9_007_199_254_740_991u64,"addedAt":42});
         assert!(import_offline(&offline).is_ok());offline["name"]=json!("ChangedName");assert!(import_offline(&offline).is_err());
         offline["name"]=json!("Notch");offline["refreshToken"]=json!("FAKE_BAD_REFRESH");assert!(import_offline(&offline).is_err());
+        let mut skin=json!({"id":"b50ad385829d3141a2167e7d7539ba7f","name":"Notch","authType":"offline","offline":true,
+            "accessToken":"0","refreshToken":"","clientToken":"","expiresAt":9_007_199_254_740_991u64,"addedAt":42,
+            "skinUrl":"https://textures.minecraft.net/texture/abc","capeUrl":"javascript:alert(1)","skinModel":"slim"});
+        let output=import_offline(&skin).unwrap();
+        assert_eq!(output["skinUrl"],"https://textures.minecraft.net/texture/abc");assert_eq!(output["skinModel"],"slim");assert!(output.get("capeUrl").is_none());
+        skin["skinModel"]=json!("huge");assert!(import_offline(&skin).unwrap().get("skinModel").is_none());
         let cancel=Arc::new(crate::downloads::Cancel::default());assert!(verify_import_candidates(Vec::new(),cancel.clone()).await.unwrap().is_empty());
         assert!(verify_import_candidates(vec![Value::Null;501],cancel.clone()).await.is_err());
         let fixture=Fixture::new(vec![]);let urls=import_urls(&fixture);cancel.stop();

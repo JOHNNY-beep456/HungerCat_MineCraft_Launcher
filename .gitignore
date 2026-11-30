@@ -51,6 +51,8 @@ scripts/_*.out.txt
 # Electron 归档版与 Lite 版：仅本地保留作对照，不入库。
 /HCMCL_old/
 /HungerCat MineCraft Launcher Lite/
+# HCMCL CE：独立 Git 仓库（自己的 .git），父仓库不跟踪。
+/HCMCL CE/
 # 项目内 AI 协作数据、根目录误建的零字节占位文件与会话草稿。
 /.workbuddy/
 /nul

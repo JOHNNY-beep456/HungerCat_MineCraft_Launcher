@@ -35,7 +35,7 @@ export interface MinecraftAccount {
   microsoftAuth?: { clientId: string; scope: string; endpoint: 'live' | 'consumers' }
 }
 
-export type AccountImportSource = 'pcl2' | 'hmcl' | 'official'
+export type AccountImportSource = 'pcl2' | 'hmcl' | 'official' | 'modrinth'
 export type AccountImportStatus = 'ready' | 'temporary' | 'refresh' | 'relogin' | 'duplicate'
 export interface AccountImportEntry {
   key: string
@@ -329,6 +329,35 @@ export interface ExternalVersion {
 
 /** 导入重名版本时的处理策略。 */
 export type ConflictPolicy = 'rename' | 'overwrite' | 'skip'
+
+/** 可自动检测的第三方启动器来源。 */
+export interface LauncherSourceInfo {
+  /** 检测到的绝对路径；不可用时为 null。 */
+  path: string | null
+  available: boolean
+}
+
+/** 官方启动器与 Modrinth App 的默认位置检测结果（仅桌面 Java 版）。 */
+export interface LauncherSources {
+  official: LauncherSourceInfo
+  modrinth: LauncherSourceInfo
+}
+
+/** Modrinth App 中的一个 Java 版实例。 */
+export interface ModrinthInstance {
+  /** Modrinth 内部实例标识；导入时只回传这个标识。 */
+  id: string
+  name: string
+  gameVersion: string
+  loader: string | null
+  loaderVersion: string | null
+}
+
+/** Modrinth 实例导入结果；失败项保留可读原因，不回传来源路径。 */
+export interface ModrinthImportResult {
+  imported: string[]
+  failed: Array<{ name: string; error: string }>
+}
 
 /**
  * 版本目录：一个独立的「版本列表根目录」，内含各自的 versions/ 与运行目录。
@@ -1860,8 +1889,8 @@ export interface LauncherApi {
     remove: (id: string) => Promise<{ accounts: MinecraftAccount[]; selected: MinecraftAccount | null }>
     select: (id: string) => Promise<MinecraftAccount | null>
     addOffline: (name: string) => Promise<MinecraftAccount>
-    /** 主进程弹出来源文件选择器；PCL2 支持读取当前 Windows 用户注册表。 */
-    previewImport: (source: AccountImportSource, local?: boolean) => Promise<AccountImportPreview | null>
+    /** 主进程弹出来源文件选择器；PCL2 支持读取当前 Windows 用户注册表，`auto` 读取官方/Modrinth 默认位置。 */
+    previewImport: (source: AccountImportSource, local?: boolean, auto?: boolean) => Promise<AccountImportPreview | null>
     commitImport: (sessionId: string, keys: string[]) => Promise<AccountImportResult>
     cancelImport: (sessionId: string) => Promise<void>
     /** 第三方登录：单角色直接返回账号；多角色返回待选角色列表。 */
@@ -1894,6 +1923,17 @@ export interface LauncherApi {
       versionId: string,
       onConflict: ConflictPolicy
     ) => Promise<{ id: string; action: 'imported' | 'renamed' | 'skipped' }>
+  }
+  /** 从其他 Java 版启动器导入：官方启动器（.minecraft）与 Modrinth App。 */
+  launcher: {
+    /** 检测两个来源的默认位置；不存在时 available=false。 */
+    sources: () => Promise<LauncherSources>
+    /** 自动定位官方启动器并扫描可导入版本；返回来源目录与版本列表。 */
+    scanOfficial: (dirId?: string) => Promise<{ path: string; versions: ExternalVersion[] }>
+    /** 只读列出 Modrinth App 中的 Java 版实例。 */
+    modrinthInstances: () => Promise<ModrinthInstance[]>
+    /** 导入选中的 Modrinth 实例；内容复制到隔离实例目录，不修改来源。 */
+    importModrinth: (ids: string[], dirId?: string) => Promise<ModrinthImportResult>
   }
   installed: {
     list: () => Promise<InstalledVersion[]>

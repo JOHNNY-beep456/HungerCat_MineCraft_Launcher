@@ -1,11 +1,11 @@
 {
   "name": "hunger-cat-minecraft-launcher",
-  "version": "0.8.3",
+  "version": "0.8.3-dev3",
   "description": "HungerCat MineCraft Launcher",
   "main": "./out/main/index.js",
   "author": "Hunger Cat",
   "homepage": "https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "dev": "tauri dev",
     "tauri": "tauri",

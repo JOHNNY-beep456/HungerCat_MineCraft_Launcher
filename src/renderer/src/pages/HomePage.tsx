@@ -288,10 +288,10 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
               </div>
             </div>
             <div className="launch-version-actions flex items-center gap-2">
-              <div className="launch-version-picker relative">
-                <Button className="launch-version-trigger" title={versionId || t('home.selectVersion')} icon="cube" onClick={() => setPickerOpen((v) => !v)}>
-                  <span className="launch-version-label">{versionId || t('home.selectVersion')}</span>
-                  <Icon name="chevronRight" size={15} className="rotate-90" />
+              <div className="launch-version-picker relative min-w-0 flex-1">
+                <Button className="launch-version-trigger min-w-0 w-full" title={versionId || t('home.selectVersion')} icon="cube" onClick={() => setPickerOpen((v) => !v)}>
+                  <span className="launch-version-label min-w-0 flex-1 truncate text-left">{versionId || t('home.selectVersion')}</span>
+                  <Icon name="chevronRight" size={15} className="rotate-90 shrink-0" />
                 </Button>
                 <AnimatePresence>
                   {pickerOpen && (
@@ -340,6 +340,7 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
               <Button
                 size="sm"
                 icon="settings"
+                className="shrink-0 whitespace-nowrap"
                 disabled={!versionId}
                 onClick={() => versionId && onManage?.(versionId)}
               >

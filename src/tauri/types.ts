@@ -13,6 +13,7 @@ export const launcherCallChannels = [
   'accounts:addOffline', 'accounts:importPreview', 'accounts:importCommit', 'accounts:importCancel',
   'accounts:addYggdrasil', 'accounts:addYggdrasilProfiles', 'yggdrasil:skin',
   'versions:list', 'versions:get', 'versions:createVanilla', 'versions:scanExternal', 'versions:importExternal',
+  'launcher:sources', 'launcher:scanOfficial', 'launcher:modrinthInstances', 'launcher:importModrinth',
   'installed:list', 'installed:listAll', 'installed:addServer',
   'versionDirs:list', 'versionDirs:add', 'versionDirs:update', 'versionDirs:remove', 'versionDirs:select',
   'loaders:versions', 'loaders:install', 'loaders:installInPlace', 'forge:versions', 'forge:install',

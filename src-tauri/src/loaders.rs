@@ -94,6 +94,13 @@ pub(crate) async fn compose_profile_under_guard(kind_name:&str,mc:&str,loader:&s
     let mut merged=compose(&base,profile,target,mc,root)?;merged["jar"]=json!(mc);merged["clientVersion"]=json!(mc);cancel.check()?;Ok(merged)
 }
 
+/// 外部来源（如 Modrinth 实例）导入用：直接用受控加载器安装流程创建可启动实例。
+/// 调用方不得持有 root 锁；安装、原生库事务与目标目录占用由既有流程处理。
+pub(crate) async fn install_instance(root:&Path,kind_name:&str,mc:&str,loader:&str,target:&str,settings:&Value,cancel:Arc<Cancel>,progress:&Progress)->Result<String>{
+    let request=InstallRequest{kind:kind_name.into(),mc:mc.into(),loader:loader.into(),target:Some(target.into()),in_place:false};
+    install_profile(root,&request,settings,cancel,progress).await
+}
+
 fn remove_owned_tree(root: &Path, path: &Path) -> Result<()> {
     let relative = path.strip_prefix(root).map_err(|_| "清理路径越界")?;
     let checked = downloads::inside_path(root, relative)?;

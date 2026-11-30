@@ -5,6 +5,8 @@ import { installRendererLogForwarding } from './log-forwarding'
 import { waitForBoot } from './startup'
 
 const windowKind = new URLSearchParams(window.location.search).get('window')
+const bootSplashShownAt = performance.now()
+const BOOT_SPLASH_MIN_MS = 500
 
 /**
  * 只有主窗口显示 index.html 里的启动骨架。
@@ -142,7 +144,13 @@ async function bootstrap(): Promise<void> {
   // 否则用户会先看到界面，再看到侧栏图标闪 / 闸门转圈，像是「界面出来了才开始干活」。
   // 只对主窗口等待：受限浮层（HUD / 弹幕 / 小窗 / 日志）不显示骨架，也没有 App 去
   // 调用 markBootReady，干等只会白占 3s。上限 3s 是兜底：网络卡住时先放行。
-  if (windowKind === null) await waitForBoot(3000)
+  if (windowKind === null) {
+    await waitForBoot(3000)
+    // 动画至少完整播放一帧半秒：本地校验往往几十毫秒就结束，骨架一闪而过会像界面抖动。
+    // 补足到 0.5s 再撤（已经超过就立即撤，不拖慢正常启动）。
+    const remaining = BOOT_SPLASH_MIN_MS - (performance.now() - bootSplashShownAt)
+    if (remaining > 0) await new Promise<void>((resolve) => setTimeout(() => resolve(), remaining))
+  }
   dismissBootSplash()
 }
 

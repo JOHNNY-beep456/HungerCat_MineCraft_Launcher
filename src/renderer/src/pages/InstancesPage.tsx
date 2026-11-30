@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import type { ConflictPolicy, ExternalVersion, InstalledVersion, MinecraftServerStatus, ModpackProbe, VersionDir } from '@shared/types'
+import type { ConflictPolicy, ExternalVersion, InstalledVersion, LauncherSources, MinecraftServerStatus, ModpackProbe, ModrinthInstance, VersionDir } from '@shared/types'
 import { displayVersionType } from '@shared/version-type'
 import { activeGameDir, allVersionDirs, useApp, versionDirLabel } from '../store'
 import { useAutoTranslate } from '../translate'
@@ -29,6 +29,23 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
   const [extTarget, setExtTarget] = useState<{ mcDir: string; versions: ExternalVersion[] } | null>(null)
   const [extPolicy, setExtPolicy] = useState<ConflictPolicy>('rename')
   const [extProgress, setExtProgress] = useState<{ done: number; total: number } | null>(null)
+
+  // 从 Modrinth App 导入实例：只读列出，勾选后逐个复制为隔离实例。
+  const [mrOpen, setMrOpen] = useState(false)
+  const [mrLoading, setMrLoading] = useState(false)
+  const [mrList, setMrList] = useState<ModrinthInstance[] | null>(null)
+  const [mrSelected, setMrSelected] = useState<Set<string>>(new Set())
+  const [mrBusy, setMrBusy] = useState(false)
+  const [mrMsg, setMrMsg] = useState<string | null>(null)
+  const [launcherSources, setLauncherSources] = useState<LauncherSources | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    void window.api.launcher.sources()
+      .then((value) => { if (alive) setLauncherSources(value) })
+      .catch(() => { if (alive) setLauncherSources(null) })
+    return () => { alive = false }
+  }, [])
 
   // 版本目录（多版本列表根目录）：当前生效项决定实例列表与启动落点，可切换 / 添加 / 设别名。
   const [dirs, setDirs] = useState<VersionDir[]>([])
@@ -272,6 +289,79 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
     }
   }
 
+  // 官方启动器：后端自动定位 .minecraft 并登记同一套目录授权，再复用外部版本确认弹窗。
+  const beginOfficialScan = async (): Promise<void> => {
+    setExtMsg(null)
+    setExtScanning(true)
+    try {
+      const result = await window.api.launcher.scanOfficial(currentDirId)
+      if (result.versions.length === 0) {
+        setExtMsg(t('ins.external.noVersions'))
+        return
+      }
+      setExtPolicy('rename')
+      setExtTarget({ mcDir: result.path, versions: result.versions })
+    } catch (err) {
+      setExtMsg(t('ins.external.scanFailed', { msg: err instanceof Error ? err.message : String(err) }))
+    } finally {
+      setExtScanning(false)
+    }
+  }
+
+  const openModrinth = async (): Promise<void> => {
+    setMrOpen(true)
+    setMrLoading(true)
+    setMrMsg(null)
+    setMrList(null)
+    setMrSelected(new Set())
+    try {
+      const list = await window.api.launcher.modrinthInstances()
+      setMrList(list)
+      setMrSelected(new Set(list.map((item) => item.id)))
+    } catch (err) {
+      setMrMsg(t('ins.modrinth.loadFailed', { msg: err instanceof Error ? err.message : String(err) }))
+      setMrList([])
+    } finally {
+      setMrLoading(false)
+    }
+  }
+
+  const closeModrinth = (): void => {
+    if (mrBusy) return
+    setMrOpen(false)
+  }
+
+  const toggleModrinth = (id: string): void => {
+    if (mrBusy) return
+    setMrSelected((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const confirmModrinth = async (): Promise<void> => {
+    if (mrBusy || mrSelected.size === 0) return
+    setMrBusy(true)
+    setMrMsg(null)
+    try {
+      const result = await window.api.launcher.importModrinth([...mrSelected], importDirId || currentDirId)
+      setMrOpen(false)
+      await refresh()
+      if (result.failed.length > 0) {
+        const errors = result.failed.map((item) => `${item.name}: ${item.error}`).join('; ')
+        setExtMsg(t('ins.modrinth.importPartial', { done: result.imported.length, fail: result.failed.length, errors }))
+      } else {
+        setExtMsg(t('ins.modrinth.importDone', { n: result.imported.length }))
+      }
+    } catch (err) {
+      setMrMsg(t('ins.modrinth.importFailed', { msg: err instanceof Error ? err.message : String(err) }))
+    } finally {
+      setMrBusy(false)
+    }
+  }
+
   const closeExternalImport = (): void => {
     // 导入进行中禁止关闭，避免写入未完成
     if (extProgress) return
@@ -375,12 +465,18 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
           <h1 className="display">{t('ins.title')}</h1>
           <p className="caption mt-1">{t('ins.subtitle')}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button icon="refresh" onClick={() => void refresh()}>
             {t('ins.refresh')}
           </Button>
-          <Button icon="folder" onClick={() => void beginExternalImport()} disabled={extScanning || importing}>
+          <Button icon="folder" onClick={() => void beginExternalImport()} disabled={extScanning || importing || mrBusy}>
             {t('ins.external.button')}
+          </Button>
+          <Button icon="cube" onClick={() => void beginOfficialScan()} disabled={extScanning || importing || mrBusy || launcherSources?.official.available === false}>
+            {t('ins.external.officialButton')}
+          </Button>
+          <Button icon="download" onClick={() => void openModrinth()} disabled={extScanning || importing || mrBusy || launcherSources?.modrinth.available === false}>
+            {t('ins.modrinth.button')}
           </Button>
           <Button variant="primary" icon="download" onClick={() => void pickImport()} disabled={importing}>
             {importing ? t('ins.importing') : t('ins.import')}
@@ -698,6 +794,84 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
                   {extProgress
                     ? t('ins.external.importing', { done: extProgress.done, total: extProgress.total })
                     : t('ins.external.confirm')}
+                </Button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 从 Modrinth App 导入实例：只读列出，勾选后复制为隔离实例 */}
+      <AnimatePresence>
+        {mrOpen && (
+          <motion.div
+            className="absolute inset-0 z-50 flex items-center justify-center p-6"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <motion.div className="absolute inset-0" style={{ background: 'var(--scrim)' }} onClick={closeModrinth} />
+            <motion.div
+              className="glass-strong relative z-10 w-full max-w-md rounded-[28px] p-6"
+              initial={{ scale: 0.94, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.94, opacity: 0, y: 12 }}
+              transition={{ type: 'spring', bounce: 0.18, duration: 0.4 }}
+            >
+              <div className="mb-1 flex items-start justify-between gap-2">
+                <h2 className="title">{t('ins.modrinth.title')}</h2>
+                <Button size="sm" icon="xmark" title={t('ins.external.close')} disabled={mrBusy} onClick={closeModrinth} />
+              </div>
+              <p className="caption mb-4">{t('ins.modrinth.hint')}</p>
+              {mrLoading ? (
+                <div className="flex items-center gap-2 py-6 text-[13px]">
+                  <Spinner size={15} />
+                  <span>{t('ins.modrinth.loading')}</span>
+                </div>
+              ) : mrList && mrList.length > 0 ? (
+                <div className="mb-4 max-h-[40vh] space-y-2 overflow-y-auto pr-1">
+                  {mrList.map((item) => (
+                    <label
+                      key={item.id}
+                      className="glass-soft flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={mrSelected.has(item.id)}
+                        disabled={mrBusy}
+                        onChange={() => toggleModrinth(item.id)}
+                        className="h-4 w-4 shrink-0 accent-[var(--fill-primary)]"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-semibold">{item.name}</span>
+                        <span className="caption block truncate">
+                          {item.gameVersion}
+                          {item.loader ? ` · ${loaderLabel(item.loader, t)}` : ` · ${t('ins.vanilla')}`}
+                          {item.loaderVersion ? ` ${item.loaderVersion}` : ''}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <p className="caption mb-4">{t('ins.modrinth.empty')}</p>
+              )}
+              {mrMsg && (
+                <div className="mb-4 rounded-xl p-3 text-[13px]" style={{ background: 'rgba(255,69,58,0.14)', color: 'var(--fill-danger)' }}>
+                  {mrMsg}
+                </div>
+              )}
+              <div className="mt-2 flex gap-2">
+                <Button className="flex-1" disabled={mrBusy} onClick={closeModrinth}>
+                  {t('ins.cancel')}
+                </Button>
+                <Button
+                  variant="primary"
+                  className="flex-1"
+                  disabled={mrBusy || mrLoading || mrSelected.size === 0}
+                  onClick={() => void confirmModrinth()}
+                >
+                  {mrBusy ? t('ins.modrinth.importing') : t('ins.modrinth.confirm')}
                 </Button>
               </div>
             </motion.div>

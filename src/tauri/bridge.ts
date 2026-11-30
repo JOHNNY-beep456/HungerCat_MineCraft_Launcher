@@ -55,7 +55,7 @@ export function createTauriApi(options: TauriBridgeOptions = {}): LauncherApi {
       remove: (id) => call('accounts:remove', id),
       select: (id) => call('accounts:select', id),
       addOffline: (name) => call('accounts:addOffline', name),
-      previewImport: (source, local) => call('accounts:importPreview', source, local),
+      previewImport: (source, local, auto) => call('accounts:importPreview', source, local, auto),
       commitImport: (sessionId, keys) => call('accounts:importCommit', sessionId, keys),
       cancelImport: (sessionId) => call('accounts:importCancel', sessionId),
       addYggdrasil: (server, email, password) => call('accounts:addYggdrasil', server, email, password),
@@ -68,6 +68,12 @@ export function createTauriApi(options: TauriBridgeOptions = {}): LauncherApi {
       createVanilla: (baseVersion, customName, dirId) => call('versions:createVanilla', baseVersion, customName, dirId),
       scanExternal: (mcDir) => call('versions:scanExternal', mcDir),
       importExternal: (mcDir, versionId, onConflict) => call('versions:importExternal', mcDir, versionId, onConflict)
+    },
+    launcher: {
+      sources: () => call('launcher:sources'),
+      scanOfficial: (dirId) => call('launcher:scanOfficial', dirId),
+      modrinthInstances: () => call('launcher:modrinthInstances'),
+      importModrinth: (ids, dirId) => call('launcher:importModrinth', ids, dirId)
     },
     installed: {
       list: () => call('installed:list'),

@@ -118,6 +118,51 @@ fn server_url(value: Option<&Value>) -> Option<String> {
     Some(parsed.as_str().trim_end_matches('/').to_owned())
 }
 
+fn texture_url(value: Option<&Value>) -> Option<String> {
+    let raw = value.and_then(Value::as_str).unwrap_or("");
+    if raw.is_empty() || raw.len() > 8192 || raw.chars().any(char::is_control) { return None; }
+    let parsed = reqwest::Url::parse(raw).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() { return None; }
+    Some(parsed.as_str().to_owned())
+}
+
+fn texture_model(value: Option<&Value>) -> Option<&'static str> {
+    match value.and_then(Value::as_str).map(str::to_ascii_lowercase).as_deref() {
+        Some("slim") => Some("slim"),
+        Some("classic" | "wide" | "default") => Some("classic"),
+        _ => None,
+    }
+}
+
+/// HMCL 离线账户的本地皮肤只迁移可表示的模型：贴图文件与内置贴图资源不在导入范围内。
+fn hmcl_skin(value: Option<&Value>) -> Option<&'static str> {
+    let skin = value?.as_object()?;
+    match string(skin.get("type")).to_ascii_lowercase().as_str() {
+        "steve" => return Some("classic"),
+        "alex" | "ari" | "efe" | "kai" | "makena" | "noor" | "sunny" | "zuri" => return Some("slim"),
+        _ => {}
+    }
+    texture_model(skin.get("textureModel"))
+}
+
+/// PCL 的 *ProfileJson 是完整玩家档案：保留名称、UUID 与当前皮肤 / 披风。
+fn pcl_profile(value: Option<&Value>) -> Obj {
+    let mut out = Obj::new();
+    let Some(raw) = value.and_then(Value::as_str).filter(|raw| !raw.is_empty() && raw.len() <= MAX_DOCUMENT_BYTES) else { return out; };
+    let Ok(value) = serde_json::from_str::<Value>(raw) else { return out; };
+    let Some(object) = value.as_object() else { return out; };
+    for (field, key) in [("name", "name"), ("id", "id")] {
+        if let Some(value) = object.get(key).filter(|value| value.is_string()) { out.insert(field.into(), value.clone()); }
+    }
+    for (field, list) in [("skinUrl", "skins"), ("capeUrl", "capes")] {
+        if let Some(item) = object.get(list).and_then(Value::as_array).and_then(|items| items.iter().find(|item| string(item.get("state")) == "ACTIVE")) {
+            if let Some(url) = texture_url(item.get("url")) { out.insert(field.into(), Value::String(url)); }
+            if list == "skins" { if let Some(model) = texture_model(item.get("variant")) { out.insert("skinModel".into(), Value::String(model.into())); } }
+        }
+    }
+    out
+}
+
 fn warning(parsed: &mut Parsed, value: &str) {
     if !parsed.warnings.iter().any(|item| item == value) { parsed.warnings.push(value.to_owned()); }
 }
@@ -150,6 +195,9 @@ fn candidate(kind: &str, data: &Obj, now: u64) -> Option<Candidate> {
         else if !access_token.is_empty() && expires_at > now.saturating_add(60_000) { if !refresh_token.is_empty() { "ready" } else { "temporary" } }
         else if !refresh_token.is_empty() { "refresh" } else { "relogin" };
     let mut account = json!({"id": id, "name": name, "accessToken": if offline { "0" } else { &access_token }, "refreshToken": refresh_token, "expiresAt": expires_at, "addedAt": now, "authType": kind, "offline": offline});
+    if let Some(url) = texture_url(data.get("skinUrl")) { account["skinUrl"] = Value::String(url); }
+    if let Some(url) = texture_url(data.get("capeUrl")) { account["capeUrl"] = Value::String(url); }
+    if let Some(model) = data.get("skinModel").and_then(Value::as_str).filter(|model| matches!(*model, "classic" | "slim")) { account["skinModel"] = Value::String(model.to_owned()); }
     if let Some(auth) = auth { account["microsoftAuth"] = auth; }
     if !server.is_empty() {
         account["yggdrasilServer"] = Value::String(server);
@@ -164,6 +212,8 @@ fn add(parsed: &mut Parsed, kind: &str, data: Obj, now: u64) {
     let Some(entry) = candidate(kind, &data, now) else { warning(parsed, "invalid"); return };
     let id = entry.account.get("id").and_then(Value::as_str).unwrap_or("");
     let name = entry.account.get("name").and_then(Value::as_str).unwrap_or("");
+    // 没有 UUID 的同名记录只是来源里的“需要重新登录”提示，不能覆盖或重复已带 UUID 的同一角色。
+    if id.is_empty() && parsed.candidates.iter().any(|item| item.account.get("name").and_then(Value::as_str) == Some(name)) { return; }
     if let Some(existing) = parsed.candidates.iter().position(|item| {
         let existing_id = item.account.get("id").and_then(Value::as_str).unwrap_or("");
         if !id.is_empty() && !existing_id.is_empty() { id == existing_id } else { existing_id.is_empty() && item.account.get("name").and_then(Value::as_str) == Some(name) }
@@ -225,8 +275,9 @@ fn unescape_registry(value: &str) -> String {
 
 const PCL_FIELDS: &[&str] = &[
     "Identify", "LoginLegacyName", "LoginMsJson", "CacheMsUuid", "CacheMsName", "CacheMsAccess", "CacheMsOAuthRefresh",
-    "CacheMsV2Uuid", "CacheMsV2Name", "CacheMsV2Access", "CacheMsV2OAuthRefresh", "CacheMsV2Expires", "CacheAuthUuid",
-    "CacheAuthName", "CacheAuthAccess", "CacheAuthClient", "CacheAuthServerServer", "CacheAuthServerName",
+    "CacheMsProfileJson", "CacheMsV2Uuid", "CacheMsV2Name", "CacheMsV2Access", "CacheMsV2OAuthRefresh", "CacheMsV2Expires",
+    "CacheMsV2ProfileJson", "CacheAuthUuid", "CacheAuthName", "CacheAuthAccess", "CacheAuthClient", "CacheAuthServerServer",
+    "CacheAuthServerName",
 ];
 
 pub(super) fn parse_registry(content: &str) -> Result<Vec<Value>> {
@@ -306,35 +357,59 @@ fn parse_hmcl(parsed: &mut Parsed, documents: &[Value], now: u64) {
         for raw in as_entries(root.get("accounts")) {
             let item = object_or_empty(&raw); let account_id = string(item.get("accountID")); let split = !account_id.is_empty(); let secret = if split { private_data.get(&account_id).cloned().unwrap_or_default() } else { item.clone() };
             let typ = string(item.get("type")).to_ascii_lowercase(); let mut data = Obj::new();
-            if typ == "offline" { data.insert("id".into(), item.get("profileID").cloned().or_else(|| item.get("uuid").cloned()).unwrap_or(Value::Null)); data.insert("name".into(), item.get("profileName").cloned().or_else(|| item.get("username").cloned()).unwrap_or(Value::Null)); add(parsed, "offline", data, now); }
+            // 名称可能只出现在元数据、私密数据或旧版扁平记录中的任一位置。
+            let name = [secret.get("profileName"), item.get("profileName"), item.get("displayName"), secret.get("displayName")].into_iter().flatten().find(|value| value.as_str().is_some_and(|text| !text.trim().is_empty()));
+            if typ == "offline" { data.insert("id".into(), item.get("profileID").cloned().or_else(|| item.get("uuid").cloned()).unwrap_or(Value::Null)); data.insert("name".into(), [item.get("profileName"), item.get("username"), secret.get("profileName")].into_iter().flatten().find(|value| value.as_str().is_some_and(|text| !text.trim().is_empty())).cloned().unwrap_or(Value::Null)); if let Some(model) = hmcl_skin(item.get("skin")) { data.insert("skinModel".into(), Value::String(model.into())); } add(parsed, "offline", data, now); }
             else if typ == "microsoft" {
                 if split && !private_data.contains_key(&account_id) { warning(parsed, "protected"); continue; }
-                data.insert("id".into(), item.get("profileID").cloned().or_else(|| item.get("uuid").cloned()).unwrap_or(Value::Null)); data.insert("name".into(), secret.get("profileName").cloned().or_else(|| item.get("displayName").cloned()).unwrap_or(Value::Null)); data.insert("accessToken".into(), secret.get("accessToken").cloned().unwrap_or(Value::Null)); data.insert("refreshToken".into(), secret.get("refreshToken").cloned().unwrap_or(Value::Null)); data.insert("expiresAt".into(), secret.get("notAfter").cloned().unwrap_or(Value::Null)); let mut auth = object_or_empty(item.get("microsoftAuth").unwrap_or(&Value::Null)); auth.extend(object_or_empty(secret.get("microsoftAuth").unwrap_or(&Value::Null))); for key in ["clientId", "client_id", "scope", "endpoint", "tokenEndpoint"] { if !auth.contains_key(key) { if let Some(value) = item.get(key) { auth.insert(key.to_owned(), value.clone()); } } } if !auth.is_empty() { data.insert("microsoftAuth".into(), Value::Object(auth)); } add(parsed, "microsoft", data, now);
+                data.insert("id".into(), item.get("profileID").cloned().or_else(|| item.get("uuid").cloned()).unwrap_or(Value::Null)); data.insert("name".into(), name.cloned().unwrap_or(Value::Null)); data.insert("accessToken".into(), secret.get("accessToken").cloned().unwrap_or(Value::Null)); data.insert("refreshToken".into(), secret.get("refreshToken").cloned().unwrap_or(Value::Null)); data.insert("expiresAt".into(), secret.get("notAfter").cloned().unwrap_or(Value::Null)); let mut auth = object_or_empty(item.get("microsoftAuth").unwrap_or(&Value::Null)); auth.extend(object_or_empty(secret.get("microsoftAuth").unwrap_or(&Value::Null))); for key in ["clientId", "client_id", "scope", "endpoint", "tokenEndpoint"] { if !auth.contains_key(key) { if let Some(value) = item.get(key) { auth.insert(key.to_owned(), value.clone()); } } } if !auth.is_empty() { data.insert("microsoftAuth".into(), Value::Object(auth)); } add(parsed, "microsoft", data, now);
             } else if matches!(typ.as_str(), "authlibinjector" | "authlib-injector" | "yggdrasil") {
                 if split && !private_data.contains_key(&account_id) { warning(parsed, "protected"); continue; }
-                data.insert("id".into(), item.get("profileID").cloned().or_else(|| item.get("uuid").cloned()).unwrap_or(Value::Null)); data.insert("name".into(), secret.get("profileName").cloned().or_else(|| item.get("displayName").cloned()).unwrap_or(Value::Null)); data.insert("accessToken".into(), secret.get("accessToken").cloned().unwrap_or(Value::Null)); data.insert("clientToken".into(), secret.get("clientToken").cloned().unwrap_or(Value::Null)); data.insert("server".into(), item.get("serverBaseURL").cloned().unwrap_or(Value::Null)); data.insert("siteName".into(), item.get("serverName").cloned().unwrap_or(Value::Null)); add(parsed, "yggdrasil", data, now);
+                data.insert("id".into(), item.get("profileID").cloned().or_else(|| item.get("uuid").cloned()).unwrap_or(Value::Null)); data.insert("name".into(), name.cloned().unwrap_or(Value::Null)); data.insert("accessToken".into(), secret.get("accessToken").cloned().unwrap_or(Value::Null)); data.insert("clientToken".into(), secret.get("clientToken").cloned().unwrap_or(Value::Null)); data.insert("server".into(), item.get("serverBaseURL").cloned().unwrap_or(Value::Null)); data.insert("siteName".into(), item.get("serverName").cloned().unwrap_or(Value::Null)); add(parsed, "yggdrasil", data, now);
             } else if !typ.is_empty() { warning(parsed, "unsupported"); }
         }
     }
 }
 
 fn parse_pcl(parsed: &mut Parsed, documents: &[Value], now: u64) {
-    const KEYS: &[&str] = &["LoginLegacyName", "LoginMsJson", "CacheMsUuid", "CacheMsName", "CacheMsAccess", "CacheMsOAuthRefresh", "CacheMsV2Uuid", "CacheMsV2Name", "CacheMsV2Access", "CacheMsV2OAuthRefresh", "CacheMsV2Expires", "CacheAuthUuid", "CacheAuthName", "CacheAuthAccess", "CacheAuthClient", "CacheAuthServerServer", "CacheAuthServerName"];
+    const KEYS: &[&str] = &["LoginLegacyName", "LoginMsJson", "CacheMsUuid", "CacheMsName", "CacheMsAccess", "CacheMsOAuthRefresh", "CacheMsProfileJson", "CacheMsV2Uuid", "CacheMsV2Name", "CacheMsV2Access", "CacheMsV2OAuthRefresh", "CacheMsV2Expires", "CacheMsV2ProfileJson", "CacheAuthUuid", "CacheAuthName", "CacheAuthAccess", "CacheAuthClient", "CacheAuthServerServer", "CacheAuthServerName"];
     for section in documents {
         let map = object_or_empty(section); let identify = { let value = string(map.get("Identify")); if value.is_empty() { if map.get("_pclDebug").and_then(Value::as_bool) == Some(true) { Some("0000-0000-0000-0000".to_owned()) } else { None } } else { Some(value) } }; let plaintext = map.get("_pclPlaintext").and_then(Value::as_bool) == Some(true); let mut decoded = Obj::new();
         for key in KEYS { let raw = string(map.get(*key)); if raw.is_empty() { continue; } if plaintext { decoded.insert((*key).into(), Value::String(raw)); } else if let Some(id) = identify.as_deref() { match decrypt_pcl(&raw, id) { Ok(value) => { decoded.insert((*key).into(), Value::String(value)); }, Err(_) => warning(parsed, "protected") } } else { warning(parsed, "protected"); } }
         let legacy_names = string(decoded.get("LoginLegacyName"));
         for player in legacy_names.split('¨').filter(|v| !v.is_empty()).take(MAX_FIELDS) { let mut data=Obj::new(); data.insert("name".into(),Value::String(player.to_owned())); add(parsed,"offline",data,now); }
-        for prefix in ["CacheMsV2", "CacheMs"] { if let Some(name)=decoded.get(&format!("{prefix}Name")) { let mut data=Obj::new(); data.insert("id".into(),decoded.get(&format!("{prefix}Uuid")).cloned().unwrap_or(Value::Null)); data.insert("name".into(),name.clone()); data.insert("accessToken".into(),decoded.get(&format!("{prefix}Access")).cloned().unwrap_or(Value::Null)); data.insert("refreshToken".into(),decoded.get(&format!("{prefix}OAuthRefresh")).cloned().unwrap_or(Value::Null)); data.insert("expiresAt".into(),decoded.get(&format!("{prefix}Expires")).cloned().unwrap_or(Value::Null)); if let Some(auth) = map.get("microsoftAuth") { data.insert("microsoftAuth".into(),auth.clone()); } add(parsed,"microsoft",data,now); } }
+        for prefix in ["CacheMsV2", "CacheMs"] { let profile=pcl_profile(decoded.get(&format!("{prefix}ProfileJson"))); let name=decoded.get(&format!("{prefix}Name")).filter(|value| value.as_str().is_some_and(|text| !text.is_empty())).cloned().or_else(||profile.get("name").cloned()); if let Some(name)=name { let mut data=Obj::new(); data.insert("id".into(),decoded.get(&format!("{prefix}Uuid")).cloned().or_else(||profile.get("id").cloned()).unwrap_or(Value::Null)); data.insert("name".into(),name); data.insert("accessToken".into(),decoded.get(&format!("{prefix}Access")).cloned().unwrap_or(Value::Null)); data.insert("refreshToken".into(),decoded.get(&format!("{prefix}OAuthRefresh")).cloned().unwrap_or(Value::Null)); data.insert("expiresAt".into(),decoded.get(&format!("{prefix}Expires")).cloned().unwrap_or(Value::Null)); for field in ["skinUrl","capeUrl","skinModel"] { if let Some(value)=profile.get(field) { data.insert(field.into(),value.clone()); } } if let Some(auth) = map.get("microsoftAuth") { data.insert("microsoftAuth".into(),auth.clone()); } add(parsed,"microsoft",data,now); } }
         if decoded.get("CacheAuthName").is_some() { let mut data=Obj::new(); for (from,to) in [("CacheAuthUuid","id"),("CacheAuthName","name"),("CacheAuthAccess","accessToken"),("CacheAuthClient","clientToken"),("CacheAuthServerServer","server"),("CacheAuthServerName","siteName")] { data.insert(to.into(),decoded.get(from).cloned().unwrap_or(Value::Null)); } add(parsed,"yggdrasil",data,now); }
         if let Some(raw) = decoded.get("LoginMsJson").and_then(Value::as_str) { if let Ok(value)=serde_json::from_str::<Value>(raw) { let accounts = object_or_empty(&value); for player in accounts.keys().take(MAX_FIELDS) { if !parsed.candidates.iter().any(|entry| entry.account.get("name").and_then(Value::as_str)==Some(player)&&entry.account.get("authType").and_then(Value::as_str)==Some("microsoft")) { let mut data=Obj::new();data.insert("name".into(),Value::String(player.clone()));add(parsed,"microsoft",data,now); } } } else { warning(parsed,"invalid"); } }
+    }
+}
+
+/// Modrinth App 的 `minecraft_users` 只保存微软账号；客户端 ID、scope 与 Live 端点为上游公开常量。
+fn parse_modrinth(parsed: &mut Parsed, documents: &[Value], now: u64) {
+    const CLIENT: &str = "00000000402b5328";
+    const SCOPE: &str = "service::user.auth.xboxlive.com::MBI_SSL";
+    for root in documents {
+        let users = as_entries(root.get("minecraftUsers"));
+        if users.is_empty() { continue; }
+        for raw in users {
+            let item = object_or_empty(&raw);
+            let Some(id) = item.get("uuid").and_then(Value::as_str).and_then(canonical_uuid) else { warning(parsed, "invalid"); continue; };
+            let mut data = Obj::new();
+            data.insert("id".into(), Value::String(id));
+            data.insert("name".into(), item.get("username").cloned().unwrap_or(Value::Null));
+            data.insert("accessToken".into(), item.get("accessToken").cloned().unwrap_or(Value::Null));
+            data.insert("refreshToken".into(), item.get("refreshToken").cloned().unwrap_or(Value::Null));
+            data.insert("expiresAt".into(), item.get("expires").cloned().unwrap_or(Value::Null));
+            data.insert("microsoftAuth".into(), json!({"clientId": CLIENT, "scope": SCOPE, "endpoint": "live"}));
+            add(parsed, "microsoft", data, now);
+        }
     }
 }
 
 pub(super) fn parse(source: &str, documents: Vec<Value>, now: u64) -> Result<Parsed> {
     if documents.len() > MAX_FIELDS { return Err("账户文档数量超过上限".into()); }
     let mut parsed=Parsed{candidates:Vec::new(),warnings:Vec::new()};
-    match source { "official"=>parse_official(&mut parsed,&documents,now), "hmcl"=>parse_hmcl(&mut parsed,&documents,now), "pcl2"=>parse_pcl(&mut parsed,&documents,now), _=>return Err("不支持的账户来源".into()) }
+    match source { "official"=>parse_official(&mut parsed,&documents,now), "hmcl"=>parse_hmcl(&mut parsed,&documents,now), "pcl2"=>parse_pcl(&mut parsed,&documents,now), "modrinth"=>parse_modrinth(&mut parsed,&documents,now), _=>return Err("不支持的账户来源".into()) }
     if parsed.candidates.is_empty() && parsed.warnings.is_empty() { warning(&mut parsed,"unsupported"); }
     Ok(parsed)
 }
@@ -394,5 +469,44 @@ mod tests {
         assert_eq!(account["refreshToken"], "");
         assert_eq!(parsed.candidates[0].status, "temporary");
         assert!(!parsed.warnings.iter().any(|warning| warning == "protected"));
+    }
+    #[test] fn hmcl_offline_skin_model_is_kept_from_metadata_and_legacy_records() {
+        let metadata=json!({"accounts":[{"accountID":"offline-id","type":"offline","profileID":"b50ad385-829d-3141-a216-7e7d7539ba7f","profileName":"Notch","skin":{"type":"alex","textureModel":"default"}}]});
+        let parsed=parse("hmcl",vec![metadata],100).unwrap();
+        assert_eq!(parsed.candidates.len(),1);assert_eq!(parsed.candidates[0].account["skinModel"],"slim");
+        let legacy=json!({"accounts":[{"type":"offline","profileID":"b50ad385829d3141a2167e7d7539ba7f","username":"Notch","skin":{"type":"local_file","textureModel":"wide"}}]});
+        let parsed=parse("hmcl",vec![legacy],100).unwrap();
+        assert_eq!(parsed.candidates.len(),1);assert_eq!(parsed.candidates[0].account["skinModel"],"classic");
+    }
+    #[test] fn pcl_profile_json_supplies_identity_and_textures_without_losing_tokens() {
+        let profile=json!({"name":"Fixture","id":"12345678-1234-1234-1234-1234567890ab","skins":[{"state":"ACTIVE","url":"https://textures.minecraft.net/texture/abc","variant":"SLIM"}],"capes":[{"state":"ACTIVE","url":"https://textures.minecraft.net/texture/cape"}]}).to_string();
+        let parsed=parse("pcl2",vec![json!({"_pclPlaintext":true,"CacheMsV2Name":"","CacheMsV2Uuid":"","CacheMsV2Access":"FAKE_ACCESS","CacheMsV2OAuthRefresh":"FAKE_REFRESH","CacheMsV2Expires":2_000_000_000u64,"CacheMsV2ProfileJson":profile})],1_900_000_000_000).unwrap();
+        assert_eq!(parsed.candidates.len(),1);
+        assert_eq!(parsed.candidates[0].account["name"],"Fixture");assert_eq!(parsed.candidates[0].account["id"],"123456781234123412341234567890ab");
+        assert_eq!(parsed.candidates[0].account["accessToken"],"FAKE_ACCESS");assert_eq!(parsed.candidates[0].account["refreshToken"],"");
+        assert_eq!(parsed.candidates[0].account["skinModel"],"slim");assert_eq!(parsed.candidates[0].account["skinUrl"],"https://textures.minecraft.net/texture/abc");
+        assert_eq!(parsed.candidates[0].account["capeUrl"],"https://textures.minecraft.net/texture/cape");
+    }
+    #[test] fn pcl_login_names_do_not_duplicate_the_current_account() {
+        let parsed=parse("pcl2",vec![json!({"_pclPlaintext":true,"CacheMsV2Name":"Fixture","CacheMsV2Uuid":"123456781234123412341234567890ab","CacheMsV2Access":"FAKE_ACCESS","CacheMsV2Expires":1_900_000_000u64,"LoginMsJson":"{\"Fixture\":\"FAKE_REFRESH\",\"Other\":\"FAKE_REFRESH\"}"})],1_900_000_000_000).unwrap();
+        let names:Vec<_>=parsed.candidates.iter().filter_map(|candidate| candidate.account.get("name").and_then(Value::as_str)).collect();
+        assert!(names.contains(&"Other"));assert_eq!(names.iter().filter(|name| **name=="Fixture").count(),1);
+    }
+    #[test] fn modrinth_users_keep_public_live_client_and_never_guess_missing_tokens() {
+        let parsed=parse("modrinth",vec![json!({"minecraftUsers":[
+            {"uuid":"12345678-1234-1234-1234-1234567890ab","username":"Fixture","accessToken":"FAKE_ACCESS","refreshToken":"FAKE_REFRESH","expires":1_800_000_000},
+            {"uuid":"not-a-uuid","username":"Broken","accessToken":"FAKE_ACCESS","refreshToken":"FAKE_REFRESH","expires":1_800_000_000},
+            {"uuid":"22345678-1234-1234-1234-1234567890ab","username":"NoTokens","accessToken":"","refreshToken":"","expires":0}
+        ]})],1_900_000_000_000).unwrap();
+        assert_eq!(parsed.candidates.len(),2);
+        let fixture=parsed.candidates.iter().find(|candidate| candidate.account["name"]=="Fixture").unwrap();
+        assert_eq!(fixture.status,"refresh");
+        assert_eq!(fixture.account["id"],"123456781234123412341234567890ab");
+        assert_eq!(fixture.account["microsoftAuth"]["clientId"],"00000000402b5328");
+        assert_eq!(fixture.account["microsoftAuth"]["scope"],"service::user.auth.xboxlive.com::MBI_SSL");
+        assert_eq!(fixture.account["microsoftAuth"]["endpoint"],"live");
+        let missing=parsed.candidates.iter().find(|candidate| candidate.account["name"]=="NoTokens").unwrap();
+        assert_eq!(missing.status,"relogin");
+        assert!(parsed.warnings.contains(&"invalid".into()));
     }
 }

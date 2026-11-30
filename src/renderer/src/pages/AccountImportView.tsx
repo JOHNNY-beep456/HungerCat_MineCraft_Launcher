@@ -10,7 +10,7 @@ type Props = {
   onImported: () => void
 }
 
-const SOURCES: AccountImportSource[] = ['pcl2', 'hmcl', 'official']
+const SOURCES: AccountImportSource[] = ['pcl2', 'hmcl', 'official', 'modrinth']
 const SELECTABLE_STATUSES: AccountImportStatus[] = ['ready', 'refresh', 'temporary']
 
 export function AccountImportView({ t, platform, onBack, onImported }: Props): JSX.Element {
@@ -32,6 +32,7 @@ export function AccountImportView({ t, platform, onBack, onImported }: Props): J
   const sourceGroupId = useId()
   const busy = loading || committing
   const isWindows = platform === 'win32'
+  const isDesktop = platform === 'win32' || platform === 'darwin' || platform === 'linux'
 
   const cancelSession = (): void => {
     const current = sessionId.current
@@ -78,14 +79,14 @@ export function AccountImportView({ t, platform, onBack, onImported }: Props): J
     fileButton.current?.focus()
   }
 
-  const openPreview = async (local = false): Promise<void> => {
+  const openPreview = async (local = false, auto = false): Promise<void> => {
     if (!alive.current || operation.current || (local && (source !== 'pcl2' || !isWindows))) return
     operation.current = 'loading'
     clearPreview()
     const id = requestId.current
     setLoading(true)
     try {
-      const next = await window.api.accounts.previewImport(source, local)
+      const next = await window.api.accounts.previewImport(source, local, auto)
       if (!alive.current || id !== requestId.current) {
         if (next) void window.api.accounts.cancelImport(next.sessionId).catch(() => undefined)
         return
@@ -207,9 +208,17 @@ export function AccountImportView({ t, platform, onBack, onImported }: Props): J
                 </Button>
               </div>
             )}
+            {source === 'official' && isDesktop && (
+              <div className="mt-5 border-t pt-4" style={{ borderColor: 'var(--divider)' }}>
+                <p className="caption mb-3">{t('acc.importOfficialAutoHint')}</p>
+                <Button onClick={() => void openPreview(false, true)} disabled={loading || committing}>
+                  {t('acc.importOfficialAuto')}
+                </Button>
+              </div>
+            )}
             <div className="mt-5 flex flex-wrap items-center gap-3">
               <Button ref={fileButton} variant="primary" icon="folder" onClick={() => void openPreview(false)} disabled={busy} aria-describedby={error ? `${sourceGroupId}-error` : undefined}>
-                {loading ? <><Spinner size={16} /> {t('acc.importReading')}</> : t('acc.importChooseFile')}
+                {loading ? <><Spinner size={16} /> {t('acc.importReading')}</> : source === 'modrinth' ? t('acc.importReadModrinth') : t('acc.importChooseFile')}
               </Button>
               <span role="status" aria-atomic="true" className="caption">{loading ? t('acc.importWaiting') : committing ? t('acc.importing') : ''}</span>
             </div>

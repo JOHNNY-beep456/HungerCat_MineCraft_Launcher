@@ -125,8 +125,19 @@ console.log('\n接线：三处必须同时成立')
   ok('main.tsx 导入 waitForBoot', /import\s*{[^}]*waitForBoot[^}]*}\s*from\s*'\.\/startup'/.test(main))
   ok(
     'main.tsx 在主窗口分支等待后再撤骨架',
-    /if \(windowKind === null\) await waitForBoot\(\d+\)\s*\n\s*dismissBootSplash\(\)/.test(main),
-    '应当是 `if (windowKind === null) await waitForBoot(...)` 紧跟 dismissBootSplash()'
+    /if \(windowKind === null\) \{[\s\S]*?await waitForBoot\(\d+\)[\s\S]*?\}\s*\n\s*dismissBootSplash\(\)/.test(main),
+    '应当是 `if (windowKind === null) { await waitForBoot(...) ... }` 之后才 dismissBootSplash()'
+  )
+  ok(
+    'main.tsx 记录骨架出现时刻并声明最短展示时长',
+    /const bootSplashShownAt = performance\.now\(\)/.test(main) &&
+      /const BOOT_SPLASH_MIN_MS = 500/.test(main)
+  )
+  ok(
+    'main.tsx 撤骨架前补足最短展示时间',
+    /const remaining = BOOT_SPLASH_MIN_MS - \(performance\.now\(\) - bootSplashShownAt\)/.test(main) &&
+      /if \(remaining > 0\) await new Promise/.test(main),
+    '校验很快时也要补到 0.5s，否则骨架一闪而过像抖动'
   )
 
   const session = readFileSync(resolve(ROOT, 'src/renderer/src/components/HomepageSession.tsx'), 'utf8')

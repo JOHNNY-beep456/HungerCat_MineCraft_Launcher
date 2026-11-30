@@ -1,7 +1,8 @@
 # HCMCL / HCMCLL 进度与接续计划
 
 > 更新时间：2026-11-27，Asia/Shanghai（UTC+08:00）。此前迁移、真实 Electron 覆盖安装及用户数据补迁记录见第 1–29 节；HUD 阴影、AI 悬浮球与 `0.8.0-dev2` 见第 30 节；`0.8.0-dev3` 的三项修复见第 33–35 节；实例遍历预算与资源扫描降级、液态玻璃与中文安装器、后端三语文案、小文件下载与安装白名单、全链路下载瓶颈、可更新分栏批量更新、首次入库与三系统打包见第 36–42 节；**Android 全链路见第 43–55 节**（43 打通与 x86 出包、44 路径误判、47 平台边界、48 内置运行时、49 图形层、50 触控层、51 移动端启动尺寸、52 卡住可观测性与运行时调研、53 多 Java 运行时、54 启动参数与布局管理、55 游戏内输入与运行时管理）；**0.8.0 正式版与三平台打包见第 56 节**（本节另有同号「PE 版独立目录」小节，编号重复未调整），Store 提交参数与文档同步见第 57 节，**启动速度优化与 `0.8.1-dev1` 见第 58 节**，
-页面级按需加载与 Windows x64 出包见第 59 节，外壳整体下移的显示修复（`0.8.1-dev2`）见第 60 节，**背景色自定义与 `0.8.2-dev1` 见第 61 节，启动检查移入载入界面（`0.8.2-dev2`）见第 62 节，`0.8.2` 正式版与全平台 CI / MSIX 流水线见第 63 节，**Microsoft Store 上架链路与 `0.8.3` 见第 64 节**。**当前版本 `0.8.3`（versionCode 9860）**；`v0.8.2` 标签的 CI 已跑通（run 46086149263，22 分钟），
+页面级按需加载与 Windows x64 出包见第 59 节，外壳整体下移的显示修复（`0.8.1-dev2`）见第 60 节，**背景色自定义与 `0.8.2-dev1` 见第 61 节，启动检查移入载入界面（`0.8.2-dev2`）见第 62 节，`0.8.2` 正式版与全平台 CI / MSIX 流水线见第 63 节，**Microsoft Store 上架链路与 `0.8.3` 见第 64 节，
+0.8.2 三架构 Windows 安装包的本地交叉编译见第 65 节**。**当前版本 `0.8.3`（versionCode 9860）**；`v0.8.2` 标签的 CI 已跑通（run 46086149263，22 分钟），
 草稿 Release 汇总 19 个产物（Windows 9 / Linux 5 / macOS 2 + 3 张 `.cer`），**尚未点「发布」**；旧的 `0.8.0` 草稿仍在。完整原生窗口、DPI、鼠标穿透、socket、组网、真实账号与游戏行为仍未验收。当前根项目版本以 [package.json](<package.json>) 为准。
 >
 > **整体仍在迁移与补齐阶段，尚未完成全功能验收。** 下文分别标明源码落盘、本地测试通过、平台限制和未验证事项，不以文件存在、分支数量或旧包代替产品完成。
@@ -1575,8 +1576,12 @@ NODE_OPTIONS= npx tauri build --bundles nsis
 
 ### 出包方式改为「全部走 CI」
 
-此前 `build-tauri.yml` 只做 Linux 与 macOS，Windows 三架构靠本机手动构建后上传。本机只能出 x64：
-x86 / arm64 需要目标架构的 MSVC 库目录（`LIB` 指向 x86 / ARM64），arm64 还要 clang 给 ring 编汇编。
+此前 `build-tauri.yml` 只做 Linux 与 macOS，Windows 三架构靠本机手动构建后上传。
+当时写成「本机只能出 x64：x86 / arm64 需要目标架构的 MSVC 库目录」——**这个判断是错的**：
+那些库目录本机都在，真正的原因是 `LIB` 默认指向 x64 而没切；arm64 另需 clang 给 ring 编汇编
+（本机在 VS 自带的 `VC\Tools\Llvm` 里，不是 CI 的 `C:\Program Files\LLVM`）。
+2026-11-28 已用本机编出 0.8.2 三架构，见 §65。CI 的价值因此变成「一次汇总三端 + MSIX」，
+而不是「本机编不出来」。
 这次把 Windows 也搬进托管运行器，矩阵如下：
 
 | job | 产物 |
@@ -1644,7 +1649,8 @@ macOS 12.9 min、Linux 4.2–5.2 min；墙钟 22 min。
 
 - **MSIX 没有安装过**：只验证了结构（pack/unpack）与签名，没在真机侧载验证启动、
   WebView2、随包 easytier 拉起，也没验证 MSIX 沙箱对写安装目录 / 注册表的影响。
-- x86 / arm64 的安装包与 MSIX **没有实机运行**：本机无法构建这两个架构，只有 CI 出包记录。
+- x86 / arm64 的安装包与 MSIX **没有实机运行**：当时只有 CI 出包记录。**「本机无法构建这两个
+  架构」的说法是错的**，2026-11-28 已在无 CI 的情况下本地编出三架构（见 §65）。
 - macOS 产物仍未签名 / 未公证，首次打开需右键 →「打开」。
 - 草稿 Release 里的 `.cer` 是**每次构建新生成**的自签证书：上一版包对应的证书不再适用于新版。
 
@@ -1778,7 +1784,8 @@ AppData 重定向是系统行为，代价是商店版与 NSIS 版设置/账号�
 - **没有真实提交过**：没有 Partner Center 的 Identity 值，所以没跑过上传与认证。
 - **没有 `Add-AppxPackage` 安装过商店包**：只做了结构校验；安装后的启动、WebView2、
   随包 easytier 拉起、AppData 重定向的实际落点都未实测。
-- 未跑 WACK；商店列表素材（截图、隐私政策、支持联系方式）不在仓库范围。
+- 未跑 WACK；商店列表素材里的**桌面截图**仍未自备（9:16 海报已产出，见 §64.9），
+  隐私政策 URL 与支持联系方式不在仓库范围。
 - 上面 60 MB 的 bundle 是三份 20 MB 包拼出来的，符合预期，但没有在真机按架构验证选择逻辑。
 
 ### 64.8 已知风险
@@ -1788,6 +1795,237 @@ AppData 重定向是系统行为，代价是商店版与 NSIS 版设置/账号�
 - 若某架构的联机内核构建失败，该架构的包不含 `easytier/`，等于对外承诺了不存在的功能。
 
 操作手册见 [`docs/store-submission.md`](./docs/store-submission.md)。
+
+### 64.9 9:16 商店推广图（2026-11-28）
+
+- 素材：以启动器图标（像素猫吉祥物）为原型，产出竖版宣传海报
+  `assets/store/ms-store-poster-9x16-1080x1920.png`（同名 `.jpg` quality 95 备上传）。
+- 产出链路：AI 出图 1072×1920 → 底部裁掉 110 px 去内嵌水印 → 居中裁宽至 1018×1810
+  （比例 0.56243，与 9:16 差 0.02%）→ LANCZOS 上采样到 **1080×1920**。
+- 画面要素：深蓝星空 + 极光渐变压向落日暖光、悬浮方块与钻石矿、钻石剑、居中吉祥物，
+  顶部预留标题区，标题渲染为 "HUNGER CAT / MINECRAFT LAUNCHER"。
+- **边界**：这是渲染宣传图，只用于列表推广图位；桌面截图仍需真实界面自备（不可用渲染占位冒充）。
+  标题含 "Minecraft" 与 §64.8 的商标风险同源，需要时改用无该词版本。
+- **未验证**：没有在 Partner Center 实际上传，上传后的裁切/安全区表现未确认；
+  1080×1920 满足常见 9:16 图位最小尺寸，但个别图位若有更严规格需另出尺寸。
+
+---
+
+## 65. 本地编译 0.8.2 三架构 Windows 安装包（2026-11-28，UTC+08:00）
+
+起因是要 0.8.2 的三个架构安装包。走 CI 可以，但那意味着再等一次 22 分钟的完整构建，
+于是改为**本机交叉编译**。这一步同时证伪了 §63 的一条结论（「x86 / arm64 本机无法构建」）。
+
+### 65.1 结果
+
+源码为 `v0.8.2` 标签（`89c73fa`，含 combase 修复），编完已切回 `main`（`0.8.3`）。
+产物在 `release/0.8.2-win/`：
+
+| 架构 | NSIS `.exe` | MSI |
+| --- | --- | --- |
+| x64 | 13.48 MiB | 19.43 MiB |
+| x86 | 12.42 MiB | 17.83 MiB |
+| arm64 | 11.86 MiB | 18.25 MiB |
+
+六个文件完整性均为 Medium；三个 `hcmcl-tauri.exe` 的 `FileVersion` 都是 `0.8.2`。
+`release/` 已被 `.gitignore` 忽略，所以这些包不入库，需重新编译或另存。
+
+### 65.2 真正的约束是「内核只有一个目录」
+
+`resources/easytier/` 是单一目录，而 `tauri.windows.conf.json` 把里面两个 exe 映射成
+bundle resources。所以三架构**不能并行**，只能「换内核 → 打包 → 换内核」串行做；
+漏掉这一步就会把 x64 内核塞进 x86 包，运行时因 PE 架构不符被判「文件损坏」——
+这正是 §63 里 CI 需要 `ci-windows-resources.mjs` 的同一个原因。
+
+三个内核都现编（`build-easytier-npcap-free.ps1 -Arch`）：
+
+- **x86**：走 `i686-pc-windows-msvc`，PE machine `0x14c`。需要 `YY_THUNKS` 缓存
+  （`thunk-rs` 只对 x64/x86 生效），而 `YY-Thunks-Objs.zip` 走 GitHub release CDN 只有约
+  45 KB/s，靠 `curl -C -` 断点续传多轮才拿全 13.3 MB。编译时 `libpnet` 还要 libclang。
+- **arm64**：走 `aarch64-pc-windows-msvc`，PE machine `0xaa64`。**不经过 thunk-rs**
+  （`Cargo.toml` 里 `thunk-rs` 只挂在 `x86_64` / `i686` 两个 target 的 build-dependencies 上），
+  所以不需要 YY-Thunks。中途因等待过久被手工取消，但 `target/` 已积累 763 MB 中间产物，
+  续编只用 5 分 51 秒。
+- **x64**：沿用已有的 15.6 MB 内核，未重编。
+
+### 65.3 本机交叉编译要切的三组变量
+
+`LIB` 默认指向 x64 是唯一真正的原因 —— 各架构的库目录本身都在：
+
+```powershell
+$msvc='...\VC\Tools\MSVC\14.44.35207'; $sdk='...\Windows Kits\10'; $ver='10.0.26100.0'
+$env:INCLUDE="$msvc\include;$sdk\Include\$ver\ucrt;$sdk\Include\$ver\um;$sdk\Include\$ver\shared;$sdk\Include\$ver\winrt;$sdk\Include\$ver\cppwinrt"
+$env:LIB="$msvc\lib\arm64;$sdk\Lib\$ver\um\arm64;$sdk\Lib\$ver\ucrt\arm64"
+$env:PATH="$msvc\bin\Hostx64\arm64;$env:PATH"
+```
+
+两个只在本机踩到的点：
+
+- **arm64 的 app 构建要 clang**，本机在 `VC\Tools\Llvm\x64\bin`（不是 `C:\Program Files\LLVM`，
+  那是 CI runner 的路径），否则 cc-rs 报 `failed to find tool "clang"`。内核构建另需
+  `LIBCLANG_PATH` 与 `PROTOC`（复用上次下载的 protoc，避免 build.rs 再联网）。
+- **combase 垫片不再需要**：0.8.2 已改用 `windows` crate 的 `RoInitialize`，
+  `.local/sdk-shim` 从构建前提里消失。
+
+### 65.4 验证
+
+- 三个 target 的主程序 PE 架构分别为 `x64` / `x86` / `arm64`，`FileVersion` 均为 `0.8.2`。
+- 包内载荷逐一核对：`7z x` 拆 MSI 的 CAB（`PathFile_*`）、`7z l` 列 NSIS，
+  两个 easytier exe 的 PE machine 与包架构**一一匹配**（core：x64 15.6 MB / x86 13.4 / arm64 13.2）。
+  只看出包成功不够 —— 错架构的内核同样能打包成功。
+- 六个产物 `icacls` 均为 Medium，没踩 §2 的 Low 继承坑。
+
+### 65.5 未验证
+
+- **没有安装、没有运行**任何包（静默安装会覆盖本机已装版本，未经要求不执行）；
+  x86 / arm64 也没有实机。
+- 版本是 `0.8.2`，低于仓库当前 `0.8.3`：覆盖安装到已装 0.8.3 的机器上会被判为降级。
+- 这轮没有重打 MSIX（x64 商店包此前已出）；三架构 `.msixbundle` 仍走 CI。
+- `resources/.cache`（81 MB 的 YY-Thunks 下载缓存）已清理，下次编 x86 内核需重新下载。
+
+### 65.6 对既有结论的修正
+
+§63「出包方式改为『全部走 CI』」与「未验证」两处写的「本机无法构建 x86 / arm64」不成立：
+本机 MSVC 与 SDK 的 x86 / arm64 库目录都在，缺的只是环境变量没切。AGENTS.md 里对应的说明、以及
+「arm64 没有原生下载器是因为本机无 clang」的归因也一并改正 —— 后者真实原因是
+`resources/native/` 没有 arm64 版 `.node`，与工具链无关。
+
+## 66. PCL2 / HMCL 账号无损导入与 0.8.3-dev1（2026-11-28，UTC+08:00）
+
+### 66.1 对照上游补齐的字段
+
+按 PCL 提交 `93ede5d9` 的 `Settings.vb` 与 HMCL 提交 `fbcc1747` 的账号源码重新核对后，确认
+此前会丢的只有“来源里确实有、HCMCL 也能表示”的部分，逐项补上：
+
+- **PCL2 档案 JSON**：`CacheMsProfileJson` / `CacheMsV2ProfileJson` 在 PCL 设置里是加密项，
+  以前既没列入注册表白名单也没参与解密，导致名称、UUID、皮肤、披风、模型全部丢失。
+  现在加入 `PCL_FIELDS`、`REG_FIELDS` 与 `KEYS`，解出后只取 `state=ACTIVE` 的贴图。
+- **PCL2 重名占位**：`LoginMsJson` 的值是刷新令牌，但缺少源客户端 ID 时无法刷新。
+  以前同一角色会同时出现“带 UUID 的账号”和“同名需重新登录”两条；现在无 UUID 的同名记录
+  不会重复添加。
+- **HMCL 名称回退**：元数据 `profileName`、私密数据 `profileName`、旧版扁平记录的
+  `displayName` / `username` 依次回退，并跳过空串。以前微软账号只看私密 `profileName`，
+  旧版只写 `displayName` 的记录会被判为无效。
+- **HMCL 离线皮肤**：新版 `skin.type` 与 `textureModel`、旧版扁平 `skin` 都会转成
+  `skinModel`（经典 / 纤细）。HMCL 的内置贴图在启动器 JAR 内，本地皮肤是文件路径，
+  两者都不是 HCMCL 的 URL 模型，明确不迁移，避免写出错误贴图地址。
+- **提交链路**：`import_offline` 以前重建账号时把皮肤字段整体丢掉；现在校验
+  http/https 后保留 `skinUrl` / `capeUrl` / `skinModel`。在线账号在远端档案未给出贴图时，
+  也会保留来源中的可用字段。
+- **边界不变**：PCL 正式版与 HMCL 的微软 OAuth 客户端 ID 不写入账户文件（PCL 走
+  `PCL_MS_CLIENT_ID` 构建注入，HMCL 走 JAR 清单 `hmcl.microsoft.auth.id`），
+  所以这类刷新令牌仍不能安全使用，继续要求重新登录，不猜通用 Client ID。
+
+### 66.2 验证
+
+- `cargo test --lib account_import`：28 项通过，新增 PCL 档案 JSON、PCL 同名去重、
+  HMCL 新旧离线皮肤 3 项。
+- `cargo test --lib auth::tests::import`：10 项通过，覆盖离线皮肤保留与 `javascript:` 地址拒绝。
+- `npm run typecheck` 通过。
+- Windows x64 NSIS 安装包已按版本 `0.8.3-dev1` 出包：
+  `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.3-dev1_x64-setup.exe`
+  （13.5 MiB，`FileVersion` / `ProductVersion` 均为 `0.8.3-dev1`）。
+- 主程序 PE machine 为 `8664 (x64)`；安装包 ACL 为 Medium。未安装、未运行。
+
+### 66.3 未验证与保留边界
+
+- 没有用真实 PCL2 / HMCL 数据实机导入；新增测试全部是虚构凭据与内存夹具。
+- PCL 正式版 `.reg` 经 `Identify` 加密的完整链路只在既有外部向量上覆盖，
+  本机没有用真实 PCL 导出验证 `ProfileJson` 解密。
+- HMCL 本地皮肤文件、LittleSkin / CSL 皮肤、PCL / HMCL 微软刷新令牌仍不可无损迁移，
+  原因见 §66.1 最后一条。
+
+## 67. Modrinth / 官方启动器导入与 0.8.3-dev2（2026-11-28，UTC+08:00）
+
+### 67.1 新增来源
+
+- **账号**：Modrinth App 来源只读打开 `%APPDATA%\ModrinthApp\app.db` 的 `minecraft_users`，
+  保留访问 / 刷新令牌与到期时间；官方启动器支持自动读取默认 `launcher_accounts.json`，
+  同时保留原文件选择器。
+- **实例**：官方启动器由后端定位 `.minecraft`，先登记与文件选择器同源的目录身份授权，
+  再复用 `external_versions` 扫描与导入；Modrinth App 读取 `instances` /
+  `instance_content_sets`（兼容旧版 `profiles`），按原版 / Fabric / Quilt / Forge / NeoForge
+  创建隔离实例并复制 mods、配置与存档。
+- **边界**：移动端拒绝桌面启动器导入；Modrinth 数据库被占用时要求退出后重试；
+  复制拒绝符号链接、跳过宿主生成文件、限制数量与大小、失败只回滚本次新建目录。
+
+### 67.2 验证
+
+- `cargo test --lib launcher_sources`：6 项通过（内存 SQLite 与临时目录夹具）。
+- `cargo test --lib account_import`：29 项通过。
+- 通道白名单计数：全量 225 / 公开 222 通过。
+- `npm run typecheck`、`npm run build:tauri:web` 通过。
+- Windows x64 NSIS 安装包：
+  `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.3-dev2_x64-setup.exe`
+  （14.23 MiB / 14,922,591 B，SHA-256 `4B7C44DB9E4F05E9339D7EFFF603F0985DD09DFA4AB1D5B4BBAC521A2C255797`，
+  `FileVersion` / `ProductVersion` 均为 `0.8.3-dev2`）。
+- 主程序 PE machine 为 `8664 (x64)`。未安装、未运行。
+
+### 67.3 未验证与保留边界
+
+- 没有用真实 Modrinth App / 官方启动器数据实机导入；加载器真实下载、Forge 实例启动未验收。
+- MSI 目标不接受 `dev2` 这类非纯数字预发布标识，本次只出 NSIS。
+
+## 68. 启动面板长版本名排版与启动动画最短展示（0.8.3-dev3，2026-11-29，UTC+08:00）
+
+### 68.1 修的两个现象
+
+- 实例名很长时（如 `1.21.8-Forge_58.10.0-Optifine_J6_pre16`），启动面板的版本下拉把右侧
+  「管理」按钮压成两行「管 / 理」。此前布局规则只写在 `[data-skin='pcl2']` 作用域里，
+  默认的 glass 皮肤没有任何约束，所以「只修好了一个皮肤」。
+- 主页安全核对几十毫秒就结束，启动骨架一闪而过，看起来像界面抖了一下。
+
+### 68.2 做法
+
+- **布局规则提到全局**：`src/renderer/src/index.css` 第 4619–4631 行的 `.launch-version-row`
+  / `-summary` / `-actions` / `-picker` / `-trigger` / `-label` 与
+  `.launch-version-actions > .btn`，只写 flex 布局（`flex-wrap: wrap`、`flex: 1 1 auto`、
+  `min-width: 0`、`overflow-wrap: anywhere`、按钮 `flex-shrink: 0` + `white-space: nowrap`），
+  **不碰任何皮肤令牌**，因此 glass / pcl2 等皮肤共用；宽面板仍是单行，只有窄面板才换行。
+  没有用 `flex: 0 0 100%` 强制换行——那会让宽面板也变两行。
+- **结构侧没改**：`src/renderer/src/pages/HomePage.tsx` 第 281–293 行沿用这些类名，
+  版本名靠 `truncate` 出省略号，操作区 `flex items-center gap-2` 自身不换行。
+- **骨架最短展示**：`src/renderer/src/main.tsx` 顶部 `const BOOT_SPLASH_MIN_MS = 500`，
+  撤骨架前算 `remaining = BOOT_SPLASH_MIN_MS - (performance.now() - bootSplashShownAt)`，
+  `if (remaining > 0) await new Promise(...)` 补足。骨架仍在 `index.html`、仍靠
+  `html[data-boot='ready']` 淡出，§4.7 的三层启动结构没有改动。
+
+### 68.3 本轮核对
+
+- 五处版本一致，均为 `0.8.3-dev3`：`package.json`、`package-lock.json`（`version` 与
+  `packages[""].version`）、`src-tauri/tauri.conf.json`（另有
+  `bundle.android.versionCode = 9872`）、`src-tauri/Cargo.toml`、
+  `src-tauri/Cargo.lock` 内 `hcmcl-tauri` 的版本。`src-tauri/` 下已无 `0.8.3-dev2` / `9871` 残留。
+- `npm run typecheck` 通过（退出码 0，脚本名已显示 `0.8.3-dev3`）。
+- `node scripts/test-boot-gate.mjs`：24 通过 / 0 失败，覆盖 `BOOT_SPLASH_MIN_MS = 500`、
+  `remaining` 补足分支与骨架里的 `#hc-boot-task` 节点。
+- **长版本名排版已在浏览器实测**：`npm run build:tauri:web` 产出 CSS，用临时 harness
+  （仅放进 `out/tauri/`，验证后已删）在 pcl2 / glass 两种皮肤、360 / 300 / 600 px 下读取
+  `getBoundingClientRect()`：「管理」按钮四种组合均 32 px 高、单个文字矩形（未竖排）；
+  版本名在 `.launch-version-label` 上出省略号（截图为证；按钮自身
+  `scrollWidth == clientWidth`，截断发生在内层 label）；面板 `scrollWidth == clientWidth`，
+  无横向溢出。glass 皮肤在规则还是 `[data-skin='pcl2']` 限定时确实溢出约 103 px，
+  提成全局后消失——这就是「只修好一个皮肤」的直接证据。
+- `CHANGELOG.md` 的 0.8.3-dev3 段与 `README.md` 的「当前版本：0.8.3-dev3」已同步，
+  两处描述的是同一组改动。
+
+### 68.4 打包（Windows x64 NSIS）
+
+- 命令：`$env:NODE_OPTIONS=''; npx.cmd tauri build --bundles nsis`（先清空 `NODE_OPTIONS`，
+  否则 vite 清空 `out/` 会被回收站垫片拦住）。Rust release 编译 3 分 08 秒，
+  115 条 `never used` 警告，0 错误。
+- 产物：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.3-dev3_x64-setup.exe`
+  - 大小 14,957,645 B（14.26 MiB），构建时间 2026-11-30 08:36
+  - SHA-256 `544B4C8467A349F7739BA8E98D6483901F60A8CCD76E275DCC3942087474A0F9`
+  - `FileVersion` / `ProductVersion` 均为 `0.8.3-dev3`
+- `dev3` 的预发布段不是纯数字，MSI 依旧不可用；本次只出 NSIS。
+
+### 68.5 仍未验证
+
+- 没有在真机（Tauri 窗口）里复现长版本名渲染，证据来自同一份构建 CSS 的浏览器 harness；
+  骨架 0.5 s 只有源码级断言与接线测试，没有实机秒表/录像。
+- 安装包未做静默安装烟测（`/S`），也未验证覆盖旧版行为。
+
 
 
 

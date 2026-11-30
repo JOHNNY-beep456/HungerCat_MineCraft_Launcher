@@ -306,6 +306,19 @@ impl PickTicket {
         self.state.0.lock().map_err(|_| directory_pick_required())?.register_directory(self.generation, path, grant)
     }
 }
+impl PickedFiles {
+    /// 内部默认来源登记：用当前授权代际绑定真实目录身份；窗口销毁后自然失效。
+    fn grant_directory(&self, path: &Path) -> Result<(), String> {
+        // 与 require_picked_directory 使用同一路径规范化，避免 Windows verbatim 前缀导致查表不一致。
+        let path = picker_path(path.to_path_buf())?;
+        let (path, grant) = picked_directory::Grant::capture(&path).map_err(|_| directory_pick_required())?;
+        let state = self.0.lock().map_err(|_| directory_pick_required())?;
+        if state.destroyed { return Err(directory_pick_required()); }
+        let generation = state.generation;
+        drop(state);
+        self.0.lock().map_err(|_| directory_pick_required())?.register_directory(generation, path, grant)
+    }
+}
 fn picked_files<R: Runtime>(app: &AppHandle<R>) -> Result<PickedFiles, String> {
     // 只绑定唯一的主窗口；实际退出由统一后台清理作废授权。
     app.try_state::<PickedFiles>().map(|state| state.inner().clone()).ok_or_else(pick_required)
@@ -330,6 +343,17 @@ pub fn require_picked_file<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Resul
 }
 fn directory_pick_required() -> String {
     tr("请用目录选择器重新选择实际来源目录", "請用目錄選擇器重新選取實際來源目錄", "Select the actual source directory again using the directory picker")
+}
+/// 仅供 Rust 内部导入宿主使用：用户明确点击「从官方启动器导入」后，
+/// 由后台自行解析固定默认目录并登记同一套目录身份授权，再复用外部版本扫描/导入。
+/// 不接受前端传入的任意路径，只接受调用方已核验过的绝对目录。
+pub(crate) fn grant_directory<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<(), String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    { let _ = (app, path); Err(platform_unsupported()) }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        picked_files(app)?.grant_directory(path)
+    }
 }
 /// 只验证当前窗口真实选择的同一目录与祖先身份；不接受文件权限或移动端 URI。
 pub(crate) fn require_picked_directory<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<(), String> {

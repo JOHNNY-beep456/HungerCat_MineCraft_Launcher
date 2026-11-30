@@ -6,7 +6,59 @@
 
 ---
 
-## 当前版本：0.8.3
+## 当前版本：0.8.3-dev3
+
+修复启动面板长版本名排版与启动动画时长的开发版。
+
+- **启动面板排版**：版本名过长时下拉按钮省略号截断，右侧「管理」按钮不再被挤成竖排；
+  窄面板下版本摘要与操作分行展示。
+- **启动动画**：启动骨架最短展示 0.5 秒，本地校验再快也不会一闪而过。
+- **版本号**：`0.8.3-dev3`（Android `versionCode` 9872）。
+- 其他启动器导入的详细支持范围见 [`docs/account-import.md`](./docs/account-import.md)。
+
+### 社区版 HCMCL CE
+
+独立的插件优先社区版已建立：**GPL-3.0-or-later**、隔离 HTML/JS 插件运行时、
+内置功能插件化、PHP 插件市场与开发文档站。
+
+- 仓库：<https://github.com/JOHNNY-beep456/HCMCL-CE>
+- 本地目录：`HCMCL CE/`（独立 Git 仓库；父仓库已忽略，避免嵌套提交）
+- 服务端：CE 已合并进本仓库原 PHP 服务端：`server/ce/` 模块、`server/pages/` 页面
+  （由前端控制器 `server/index.php` 分发 `/plugins`、`/docs`、`/developers`），
+  API 由 `api.php` 分发，数据写入原 `server/data.json` 的 `ce` 字段，
+  审核在 `server/admin/`（`/admin`）的「CE 插件审核」标签；
+  后台资源与接口均为绝对路径，`/admin`、`/admin/` 均可正常登录使用，
+  静态资源带 `?v=` 版本参数并对 HTML/CSS/JS 禁用强缓存，升级后无需手动清缓存；
+  首页含 CE 区块；配置在 `server/config.php` 的 `HC_CE_*`（不使用 `.env`）。
+  发布插件（开发者身份一律用**邮箱验证码**，不接入 GitHub 等第三方登录）：
+  `/submit` 的「投稿 CE 插件」（`api.php?action=ce_submit`，上传即送审），或
+  `/developers` 邮箱验证码登录后管理；审核结果邮件通知。
+  路由：Apache 用 `server/.htaccess`，**Nginx 必须使用 `server/nginx-ce.conf`**
+  （线上为 Nginx，`.htaccess` 不生效，否则 `/plugins` 与 `/api/v1/*` 会 404）。
+  旧地址（`changelog.php`、`market.php`、`admin.php` 等）由同名存根 301 到新地址。
+  更新日志时间轴已去掉 `<ol>` 的原生序号（不再与圆点叠字），条目改为淡入上移、
+  最新版圆点带呼吸光晕；系统开启「减少动态效果」或简流模式时动画自动关闭。
+  部署与重写见
+  <https://github.com/JOHNNY-beep456/HCMCL-CE/blob/main/docs/baota-deployment.md>
+- 首版版本：`0.1.0-dev1`，桌面 Windows / macOS / Linux；Android 延后到 CE 0.2。
+
+### 上一版：0.8.3-dev1（账号导入无损增强）
+
+账号导入的无损增强开发版：把 PCL2 / HMCL 中 HCMCL 能表示的账号字段尽量完整迁移。
+
+- **PCL2 档案信息**：解析加密的 `CacheMs/CacheMsV2ProfileJson`，补齐角色名称、UUID、
+  当前皮肤、披风与皮肤模型；`LoginMsJson` 里同一角色的占位不再重复。
+- **HMCL 离线皮肤模型**：新旧格式的 `skin.type` / `textureModel` 都会迁移为经典 / 纤细模型；
+  本地皮肤文件与内置贴图资源不复制。
+- **名称回退**：HMCL 元数据、私密数据与旧版扁平记录的 `profileName` / `displayName` /
+  `username` 都参与回退，减少只缺名称就被判无效的账号。
+- **提交不丢皮肤**：离线账号的皮肤 / 披风 URL 与模型会随导入落库；在线账号在远端档案
+  未给出贴图时保留来源中的可用字段。
+- **边界不变**：PCL 正式版与 HMCL 的微软 OAuth 客户端 ID 不在账户文件中，缺少时仍要求
+  重新登录，不会用 HCMCL 默认客户端代替。
+- 版本号：`0.8.3-dev1`（Android `versionCode` 9870）。
+
+### 上一版：0.8.3（Microsoft Store 上架准备）
 
 面向 **Microsoft Store** 的分发准备版：功能不变，改的是「打包成商店包之后必须换掉的行为」。
 商店包可以产出，**尚未提交认证**。
@@ -26,7 +78,7 @@
 > 商店版与直接下载版是**两套用户数据**：MSIX 会把 `%APPDATA%` 重定向到包私有目录，
 > 重装 / 卸载会连带清理；默认游戏目录在「文档」下，不受影响。
 
-### 上一版：0.8.2（背景色自定义、启动检查移入载入界面、全平台自动化出包）
+### 更早：0.8.2（背景色自定义、启动检查移入载入界面、全平台自动化出包）
 
 - **启动检查在载入界面里完成**：主页安全联网核对这类「启动时只做一次」的操作，现在由载入
   遮罩等它结束（最长 3 秒）再露出界面，遮罩上会显示「正在校验主页安全性…」。
@@ -45,9 +97,12 @@
   - Windows：`.exe`（NSIS）与 `.msi`，各 x64 / x86 / arm64；`.msix` 三架构（自签名，附 `.cer`）
   - Linux：`.deb`（x86_64 / aarch64 / armv7l）、`.AppImage`（x86_64 / aarch64）
   - macOS：`.dmg`（Intel / Apple Silicon），**未签名**，首次打开需右键 →「打开」
+- **Windows 三架构也能本机交叉编译**，不必等 CI：切 `INCLUDE` / `LIB` / `PATH` 到目标架构，
+  联机内核按架构现编（`scripts/build-easytier-npcap-free.ps1 -Arch`），再 `--target` 打包。
+  完整配方与坑见 [`AGENTS.md`](./AGENTS.md) 与 [`plan.md`](./plan.md) 第 65 节。
 
 > MSIX 由 `scripts/package-msix.ps1` 调用 Windows SDK 的 `makeappx` 封装（Tauri 只支持 NSIS / MSI）：
-> 侧载包安装前需信任随包的开发证书。各平台的验证边界见 [`plan.md`](./plan.md) 第 58–64 节。
+> 侧载包安装前需信任随包的开发证书。各平台的验证边界见 [`plan.md`](./plan.md) 第 58–65 节。
 
 ### 已发布的 0.8.0（首个正式版）
 
@@ -107,7 +162,8 @@ src-tauri/
 │   ├── runtime.rs          # 启动编排（桌面 spawn 子进程 / Android 进程内 JVM）
 │   ├── downloads.rs        # 下载与校验
 │   ├── auth.rs             # 微软登录（设备代码流）
-│   ├── account_import.rs   # PCL2 / HMCL / 官方启动器账号导入
+│   ├── account_import.rs   # PCL2 / HMCL / 官方启动器 / Modrinth App 账号导入
+│   ├── launcher_sources.rs # 官方启动器与 Modrinth App 的默认位置、实例扫描与导入
 │   ├── java_runtime.rs     # Java 检测与多运行时
 │   ├── android_host.rs     # Android Activity 与图形桥（JNI）
 │   ├── android_jvm.rs      # 进程内 HotSpot 与输入事件
@@ -123,6 +179,7 @@ src/
 ├── shared/                 # 跨端类型契约
 └── tauri/                  # 前端调用 Rust 命令的 bridge
 HCMCL PE/                   # Android 自有源码（引导 Java + 手写 Kotlin）
+assets/store/               # 商店列表素材（9:16 竖版海报，不进打包产物）
 ```
 
 > 架构、各板块职责、i18n 规范与构建调试流程详见 [docs/](./docs/README.md)。
@@ -219,12 +276,12 @@ npm run android:build:arm64  # 或 android:build:x86
 
 ## License
 
-本项目采用**自定义开源许可协议（HCMCL自定义开源许可协议 v1.0）**发布，详见 [LICENSE](./LICENSE)。
+本项目以 **GPL-3.0-or-later**（GNU General Public License v3.0 或更新版本）发布，
+完整条款见 [LICENSE](./LICENSE)。SPDX 标识：`GPL-3.0-or-later`。
 
-核心约定：
+- 可以自由使用、修改、分发本项目，包括商业用途。
+- 分发修改版或衍生作品时，须同样以 GPL-3.0-or-later 开源，并提供完整对应源码。
+- 须保留版权声明与许可证文本；本软件不提供任何担保（见许可证第 15、16 条）。
 
-- **强制署名**：使用/修改/再分发本项目或将其嵌入其他作品，必须在显著位置保留原作者署名。
-- **禁止商用**：不得将本项目或其派生版本用于任何商业盈利目的。
-- **禁止出售源代码**：不得以任何形式出售或转售本项目源代码及其产物。
-
-如需在本协议授权范围之外使用，请联系原始作者单独洽谈。
+> 2026-11-30 之前发布的版本使用「HCMCL 自定义开源许可协议 v1.0」；自本次起统一改为
+> GPL-3.0-or-later。按旧协议已获得的授权不受影响。

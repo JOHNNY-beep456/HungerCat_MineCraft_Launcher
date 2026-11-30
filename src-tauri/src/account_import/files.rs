@@ -22,7 +22,7 @@ fn invalid_source() -> String { "不支持的账户导入来源".into() }
 fn filters(source: &str) -> Value {
     match source {
         "pcl2" => json!([{"name":"PCL 账户文件","extensions":["reg","json"]}]),
-        "hmcl" | "official" => json!([{"name":"JSON 账户文件","extensions":["json"]}]),
+        "hmcl" | "official" | "modrinth" => json!([{"name":"JSON 账户文件","extensions":["json"]}]),
         _ => Value::Array(Vec::new()),
     }
 }
@@ -298,8 +298,9 @@ async fn read_selected<R: Runtime>(
 #[cfg(windows)]
 const REG_FIELDS: &[&str] = &[
     "Identify", "LoginLegacyName", "LoginMsJson", "CacheMsUuid", "CacheMsName", "CacheMsAccess", "CacheMsOAuthRefresh",
-    "CacheMsV2Uuid", "CacheMsV2Name", "CacheMsV2Access", "CacheMsV2OAuthRefresh", "CacheMsV2Expires", "CacheAuthUuid",
-    "CacheAuthName", "CacheAuthAccess", "CacheAuthClient", "CacheAuthServerServer", "CacheAuthServerName",
+    "CacheMsProfileJson", "CacheMsV2Uuid", "CacheMsV2Name", "CacheMsV2Access", "CacheMsV2OAuthRefresh", "CacheMsV2Expires",
+    "CacheMsV2ProfileJson", "CacheAuthUuid", "CacheAuthName", "CacheAuthAccess", "CacheAuthClient", "CacheAuthServerServer",
+    "CacheAuthServerName",
 ];
 
 #[cfg(windows)]
@@ -364,15 +365,34 @@ pub(super) async fn pick_documents<R: Runtime>(
     window: &WebviewWindow<R>,
     source: &str,
     local: bool,
+    auto: bool,
     cancel: Arc<Cancel>,
 ) -> Result<Option<Vec<Value>>, String> {
-    if !matches!(source, "pcl2" | "hmcl" | "official") { return Err(invalid_source()); }
+    if !matches!(source, "pcl2" | "hmcl" | "official" | "modrinth") { return Err(invalid_source()); }
     if local {
         if source != "pcl2" { return Err(denied()); }
         if cancel.check().is_err() { return Ok(None); }
         let worker = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<Value>, String> {
             let content = registry_documents()?;
             crate::account_import::parser::parse_registry(&content).map_err(|_| denied())
+        });
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Ok(None),
+            result = worker => result.map_err(|_| denied())?,
+        };
+        if cancel.check().is_err() { return Ok(None); }
+        return result.map(Some);
+    }
+    // Modrinth App 与官方启动器自动读取都只访问固定默认位置；不扫描其它目录。
+    if source == "modrinth" || (source == "official" && auto) {
+        let modrinth = source == "modrinth";
+        let worker = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<Value>, String> {
+            if modrinth {
+                crate::launcher_sources::modrinth_accounts().map(|value| vec![value])
+            } else {
+                crate::launcher_sources::official_accounts_document()?.map(|value| vec![value]).ok_or_else(|| "未找到官方启动器账号文件，请改用文件选择器".to_string())
+            }
         });
         let result = tokio::select! {
             biased;

@@ -81,10 +81,12 @@ fn preview_entries(candidates:Vec<parser::Candidate>,saved:&std::collections::Ha
 }
 
 async fn preview(app:&AppHandle,window:&WebviewWindow,args:&[Value]) -> Result<Value> {
-    if !(1..=2).contains(&args.len()) { return Err("账号导入参数数量无效".into()); }
-    let source=args[0].as_str().filter(|value| matches!(*value,"pcl2"|"hmcl"|"official")).ok_or("未知账号来源")?;
+    if !(1..=3).contains(&args.len()) { return Err("账号导入参数数量无效".into()); }
+    let source=args[0].as_str().filter(|value| matches!(*value,"pcl2"|"hmcl"|"official"|"modrinth")).ok_or("未知账号来源")?;
     let local=match args.get(1) {None|Some(Value::Null)=>false,Some(Value::Bool(value))=>*value,_=>return Err("本地导入选项必须为布尔值".into())};
+    let auto=match args.get(2) {None|Some(Value::Null)=>false,Some(Value::Bool(value))=>*value,_=>return Err("自动读取选项必须为布尔值".into())};
     if local && source!="pcl2" { return Err("此来源不支持本地配置读取".into()); }
+    if auto && !matches!(source,"official"|"modrinth") { return Err("此来源不支持自动读取默认位置".into()); }
     let sessions=sessions(app)?;
     // 在第一个 await 前占位；窗口关闭在同一把状态锁内使迟到请求无法再次 reserve。
     let ticket=sessions.reserve(window.label())?;
@@ -94,10 +96,10 @@ async fn preview(app:&AppHandle,window:&WebviewWindow,args:&[Value]) -> Result<V
         tokio::time::sleep(Duration::from_secs(600)).await;
         if let (Some(sessions),Some(ticket))=(timer_sessions.upgrade(),timer_ticket.upgrade()) {sessions.expire(&ticket);}
     });
-    let documents=match files::pick_documents(app,window,source,local,ticket.cancel.clone()).await {
+    let documents=match files::pick_documents(app,window,source,local,auto,ticket.cancel.clone()).await {
         Ok(Some(documents))=>documents,
         Ok(None)=>{sessions.finish(&ticket);waiter.disarm();return Ok(Value::Null);},
-        Err(_)=>{sessions.finish(&ticket);return Err("无法读取所选账号来源，请重新选择受支持的文件".into());},
+        Err(message)=>{sessions.finish(&ticket);return Err(if source=="modrinth"||(source=="official"&&auto){message}else{"无法读取所选账号来源，请重新选择受支持的文件".into()});},
     };
     sessions.check(&ticket)?;
     let source=source.to_string();let handle=app.clone();

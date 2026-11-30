@@ -12,7 +12,8 @@
 | 技术栈 | 主产品为 Tauri v2 + Rust + React/TypeScript；**Electron 版已归档到 `HCMCL_old/`（2026-11-14），不再随根构建**，仅作对照；Lite 为独立产品 |
 | 样式 | **单文件** `src/renderer/src/index.css`（4000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
 | 服务端 | PHP，位于 `server/`，**gitignore，不入库**，手动部署 |
-| 当前版本 | 以 `package.json` 为准；当前 `0.8.3`（Android versionCode 9860），批次进度及验证时间点见 `plan.md` 第 43–63 节 |
+| 当前版本 | 以 `package.json` 为准；当前 `0.8.3-dev3`（Android versionCode 9872），批次进度及验证时间点见 `plan.md` 第 43–68 节 |
+| 社区版 | HCMCL CE 在独立仓库 `JOHNNY-beep456/HCMCL-CE`；本地 `HCMCL CE/` 是独立 Git 仓库，父仓库 `.gitignore` 已排除，禁止在父仓库内提交其文件；CE 已合并进原服务端（`server/ce/` 模块、`server/pages/` 页面、`api.php` 的 `/api/v1`、`data.json` 的 `ce` 字段、`server/admin/` 审核标签） |
 
 ```bash
 npm run dev                # Tauri 开发（热更新）
@@ -93,9 +94,11 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
   $env:NODE_OPTIONS = ''; npx.cmd tauri build --bundles nsis
   ```
   别为此改 `vite.config` 的 `emptyOutDir`，也别删 `out/` 里别人的东西。
-- **全平台出包都在 `.github/workflows/build-tauri.yml`**，触发条件是 **push tag `v*`**
-  （或手动 `workflow_dispatch`）。mac / Linux 本机做不了，Windows 的 x86 与 arm64 本机也缺
-  架构相关的库目录，所以三端一律走托管运行器；本机只用于快速验证 x64。
+- **全平台出包在 `.github/workflows/build-tauri.yml`**，触发条件是 **push tag `v*`**
+  （或手动 `workflow_dispatch`）。mac 本机做不了（要 `hdiutil` / `codesign`），Linux 的
+  `.deb` / `.AppImage` 也依赖对应工具链；**Windows 三架构本机都能编**（2026-11-28 实测
+  0.8.2 的 x64 / x86 / arm64 各出 `nsis` + `msi`，配方见 plan.md §65）。CI 的价值是把三端
+  与 MSIX 一次汇总，不是「本机编不出来」。
   - Windows job 用 `ilammy/msvc-dev-cmd` 切目标架构（x64 / x86 / amd64_arm64），
     否则 `LIB` 会指向 x64 的 `kernel32.lib`；arm64 还要把 `C:\Program Files\LLVM\bin` 加进 PATH
     （ring 的汇编需要 clang）。
@@ -147,24 +150,42 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
     feedback-session.bin 不迁移；CurseForge Key 在 Tauri 无对应字段，跳过。便携版 exe 旁 `./HCMCL`
     不在本模块范围。**迁移失败必须保留当前数据或回落默认数据，不能阻断启动**；测试构建不触发真实迁移。
 - mac 产物默认**未签名**（`CSC_IDENTITY_AUTO_DISCOVERY: false`），首次打开需右键 →「打开」。
-- **Windows arm64 没有原生下载器**（本机无 clang / arm64 MSVC 工具链）→ 自动降级为 TS 下载器，
-  功能等价但更慢。不要以为打包坏了。
-- **多架构 Windows 打包**（2026-11-22 实测 x64 / arm64 / ia32 全部出包）：
+- **Windows arm64 没有原生下载器**：`resources/native/` 只有 `win32-x64` 与 `win32-ia32`
+  两个 `.node`，没有 arm64 版 —— 与工具链无关（本机 clang / arm64 MSVC 都可用），是没编没发。
+  运行时会自动降级为 TS 下载器，功能等价但更慢。不要以为打包坏了。
+- **多架构 Windows 打包**（2026-11-22 首次实测，2026-11-28 用 0.8.2 完整复验）：
+  本机 MSVC 的 `lib\x86` / `lib\arm64` 与 SDK 的 `um` / `ucrt` 各架构目录都齐全，
+  缺的只是**环境变量指错**——`LIB` 默认指向 x64。交叉编译必须显式切 `INCLUDE` / `LIB` / `PATH`：
   ```powershell
-  # 每个架构都要自己的 combase.lib（导入库是架构相关的），放在 .local/sdk-shim/<arch>/
-  lib.exe /def:.local\sdk-shim\combase.def /machine:X86   /out:.local\sdk-shim\x86\combase.lib
-  lib.exe /def:.local\sdk-shim\combase.def /machine:ARM64 /out:.local\sdk-shim\arm64\combase.lib
-  # arm64 还要 clang（ring 的汇编），否则 cc-rs 报 failed to find tool "clang"
-  $env:PATH = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin;$env:PATH"
-  $env:NODE_OPTIONS = ''
+  $msvc='C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207'
+  $sdk='C:\Program Files (x86)\Windows Kits\10'; $ver='10.0.26100.0'
+  $env:INCLUDE="$msvc\include;$sdk\Include\$ver\ucrt;$sdk\Include\$ver\um;$sdk\Include\$ver\shared;$sdk\Include\$ver\winrt;$sdk\Include\$ver\cppwinrt"
+  $env:LIB="$msvc\lib\arm64;$sdk\Lib\$ver\um\arm64;$sdk\Lib\$ver\ucrt\arm64"   # x86 换成 lib\x86 / um\x86 / ucrt\x86
+  $env:PATH="$msvc\bin\Hostx64\arm64;$env:PATH"                                # x86 换成 bin\Hostx64\x86
+  $env:NODE_OPTIONS = ''                                                       # 见上文回收站劫持
   npx tauri build --target aarch64-pc-windows-msvc --bundles nsis,msi
   npx tauri build --target i686-pc-windows-msvc    --bundles nsis,msi
   ```
+  - **`combase.lib` 垫片已不需要**：自 `lyrics/native.rs` 改用 `windows` crate 的 `RoInitialize`
+    后，`.local/sdk-shim` 不再是构建前提（2026-11-28 在无 `LIB`、无垫片下 `cargo build --release`
+    链接通过）。原先「每个架构各生成一份 combase.lib」的步骤已从本文删除，**别再加回去**；
+    历史 LNK1181 的成因见 §2 的说明。
+  - **arm64 还要 clang**（ring 的汇编），否则 cc-rs 报 `failed to find tool "clang"`：
+    本机在 `VC\Tools\Llvm\x64\bin`（**不是** `C:\Program Files\LLVM`，CI 上才是），
+    把它加进 `PATH` 并设 `LIBCLANG_PATH` 指同一目录。
+  - **联机内核必须按架构现编再打包**：`resources/easytier/` 是单一目录，三架构共用，
+    所以只能「换内核 → 打包」串行做，编完**记得还原成 x64**，否则下次本机构建带入错架构内核。
+    ```powershell
+    .\scripts\build-easytier-npcap-free.ps1 -Arch x86    # 或 -Arch arm64 / x64
+    ```
+    `x86` 需要 `YY_THUNKS` 缓存（`thunk-rs` 只对 x64/x86 生效，`cfg(target_arch=="x86")` → `x86`，
+    其余一律 `x64`），`arm64` **不经过 thunk-rs**。
+    产物在 `easytier-src-*/target/<triple>/release/`，拷进 `resources/easytier/` 前先验 PE machine。
   产物在 `src-tauri/target/<triple>/release/bundle/{nsis,msi}`。**MSI 只被版本号的预发布段卡住**：
-  `0.8.0-beta5` 的 `beta5` 不是纯数字，wix 直接失败；`0.8.0`（2026-11-26 实测）x64 / x86 / arm64
-  三份 msi 都正常出包。
-  `vcvarsall.bat` 的架构参数与 Rust triple 不是一回事：x86 用 `x86`，**arm64 交叉环境用 `x64_arm64`**，
-  且 `LIB` 里 `.local/sdk-shim/<arch>` 必须排在最前。
+  `0.8.0-beta5` 的 `beta5` 不是纯数字，wix 直接失败；`0.8.0` / `0.8.2`（实测）三份 msi 都正常出包。
+  `vcvarsall.bat` 的架构参数与 Rust triple 不是一回事：x86 用 `x86`，**arm64 交叉环境用 `x64_arm64`**。
+  - 验证别只看「出包了」：`7z l` 列 NSIS、`7z x` 拆 MSI 的 CAB，逐一核对包内
+    `easytier-core.exe` / `easytier-cli.exe` 的 **PE machine** 与主程序一致（0.8.2 三架构已核对）。
 - **NSIS 安装器的退出码只有 0 和 1**（2026-11-26 核对生成的 `installer.nsi`）：模板全文没有
   `SetErrorLevel`，成功是 0；section 内 `Abort`（旧版清理失败、WebView2 下载失败、写文件被拒）是 1；
   **用户点「取消」同样是 0，和成功无法区分**。所以给 Microsoft Store 填「标准安装场景 / EXE 返回
@@ -362,6 +383,10 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
   grep -n '"version": "0.8.1-dev1"\|versionCode' src-tauri/tauri.conf.json
   ```
 - 提交前的最低验证：`npm run typecheck` + 全量 `node scripts/test-*.mjs` + `npm run build:tauri:web`。
+- **商店列表素材在 `assets/store/`**（9:16 竖版海报 1080×1920 等），**不进任何打包产物**，
+  只在 Partner Center 后台上传；改这些图不需要重跑构建，但别把它们塞进 `src-tauri/` 的
+  `bundle.resources`。海报是渲染图，**不能**当作桌面截图用于列表（截图必须真实界面）。
+  另外标题里出现 "Minecraft" 是认证风险点（见 `plan.md` §64.8），对外素材优先弱化该词。
 
 ---
 
@@ -555,6 +580,31 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 
 ---
 
+### 4.10 启动面板：长版本名不许把操作按钮挤成竖排
+
+**现象**：实例名很长（如 `1.21.8-Forge_58.10.0-Optifine_J6_pre16`）时，版本下拉与右侧「管理」
+互相挤，按钮被压成两行「管 / 理」。
+
+**根因**：布局规则只写在 `[data-skin='pcl2']` 作用域里 —— 换个皮肤（默认 glass）就没有任何约束，
+看起来像「只修好了一个皮肤」。现在规则是**全局**的（`index.css` 第 4619–4631 行）：
+`.launch-version-row { flex-wrap: wrap }`、`-summary` / `-actions { flex: 1 1 auto; min-width: 0 }`、
+`-actions > .btn { flex-shrink: 0; white-space: nowrap }`，只写 flex 布局、不碰皮肤令牌。
+**不要**把它复制回某个 `[data-skin]` 块，也不要用 `flex: 0 0 100%` 强制换行 —— 宽面板会变两行。
+版本名靠 `truncate` 出省略号，别改成 `overflow: hidden` 硬裁剪。
+
+这条目前**没有源码级回归断言**（记录在 `plan.md` §68），改这块时按 360 / 600 px 两档手动核对。
+2026-11-30 已在浏览器里量过 pcl2 / glass × 360 / 300 px：四种组合「管理」按钮均 32px 高、
+文字单行，版本名出省略号，面板 `scrollWidth == clientWidth`（无横向溢出）。
+
+### 4.11 启动骨架至少显示 0.5 秒
+
+`main.tsx` 顶部 `BOOT_SPLASH_MIN_MS = 500`，撤骨架前按
+`remaining = BOOT_SPLASH_MIN_MS - (performance.now() - bootSplashShownAt)` 补足等待。
+本地安全核对几十毫秒就结束，没有这段等待骨架会一闪而过像界面抖动。
+`scripts/test-boot-gate.mjs` 有断言（改常量或删 `remaining` 分支会直接红），别绕过它。
+
+---
+
 ## 5. 主进程 / Electron 陷阱（代码已归档至 `HCMCL_old/`，仅供对照）
 
 ### 5.1 `settings.set()` 必须补回派生字段
@@ -600,15 +650,44 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 
 ## 6. 服务端（PHP）规则
 
+0. **CE 已合并进原服务端**：模块在 `server/ce/`，公开页面在 `server/pages/`（由前端控制器
+   `server/index.php` 按路径分发：`/plugins`、`/docs`、`/developers`、`/submit` 等），
+   API 由 `api.php` 的 `/api/v1` 分支处理，数据在 `data.json` 的 `ce` 字段，审核在
+   `server/admin/`（`/admin`）的「CE 插件审核」标签（沿用原管理认证）。配置写 `config.php` 的
+   `HC_CE_*`（**不使用 `.env`**）。改动时检查首页 CE 区块、上述页面、`/api/v1` 与审核标签。
+   **开发者身份一律邮箱验证码，不接入 GitHub 等第三方登录**（后台仍用管理密码）：
+   - 投稿页：`/submit` 的「投稿 CE 插件」→ 公共 POST `api.php?action=ce_submit`
+     （`server/ce/developer.php` 的 `ce_submit_by_email`）：信息取自包内 `plugin.json`，上传即 `pending`；
+     同一邮箱对同一 id 再投即新版本。
+   - 开发者后台：`/developers` → `POST /api/v1/auth/email`（`server/ce/auth.php` 的 `ce_email_login`），
+     会话 Cookie `ce_session`；`/api/v1/me`、`/developer/*` 需登录。
+   - 验证码：发送走原站 `api.php?action=email_send_code`（`purpose=login|plugin` 只改邮件文案，
+     `hc_mail_send_ce_code`），校验走 `hc_email_code_check`，与主页脚本投稿共用 `emailCodes` 与限流。
+   - 需要同时改本站字段（验证码、限流）的 CE 流程用 `ce_site_update()`（整份 `data.json` 加锁写盘），
+     只改 CE 数据用 `ce_data_update()`。校验失败要保留修改时返回 `['error'=>…]` 而不是抛异常。
+   - `ce.users` 每行 `{ id, login(打码邮箱), display_name, email }`；对外只展示 `display_name`
+     （取 manifest `author.name`），任何接口都不得返回完整邮箱。
+   **线上是 Nginx**：`.htaccess` 不生效，`/api/v1` 路由（其余页面交给 `index.php`）以及
+   `data.json` / `scripts/` / `feedback/` / `uploads/ce-plugins/` 的访问保护
+   必须由 `server/nginx-ce.conf`（宝塔伪静态）声明；改路由时两份同时改。
+   **地址在 2026-11 改过**：页面为 `/`、`/changelog`、`/homepages`、`/homepages/docs`、
+   `/plugins`、`/developers`、`/docs`、`/docs/<slug>`、`/submit`、`/admin`；旧 `.php` 地址由同名
+   存根 301（透传 query）。`manage.php?token=…` 是已发邮件里的永久链接，地址与元素 id 不得改。
 1. **所有服务端文件必须在 `server/` 内**。维护脚本（`migrate-*` / `test-*`）也要放进去，
    并加 **CLI 守卫**（`PHP_SAPI !== 'cli'` → 404）+ `.htaccess` 屏蔽。
 2. **命令行 PHP 可能比 Web PHP 旧**（面板环境常见）。禁用 8.1+ 语法：
    - ❌ 一等可调用 `array_map(rawurlencode(...), …)` → ✅ `array_map('rawurlencode', …)`
    - ❌ `mixed` 类型声明 → ✅ 不写类型
    - ❌ `match` 表达式 → ✅ `switch`
-   - `str_contains` / `str_starts_with` / `str_ends_with` 在 `lib.php` 有垫片，可直接用
+   - `str_contains` / `str_starts_with` / `str_ends_with` 在 `lib/compat.php` 有垫片，可直接用
 3. `curl_close()` 自 PHP 8.5 起废弃（会产生 Deprecated 输出污染 JSON）→ 用 `hc_curl_close()`。
-4. `admin.php` 是**纯 HTML+JS（没有 `<?php`）**，所以配置状态一律通过 API 拿，不能在里面写 PHP。
+4. 后台是**纯静态页面**（`server/admin/index.html` + `app.js`，没有 `<?php`），所以配置状态一律通过 API 拿，不能在里面写 PHP。
+   页面内的资源与接口必须写**绝对路径**（`/admin/app.js`、`/api.php?action=…`、`/icon.webp`）：
+   后台可能以 `/admin`、`/admin/` 或 `/admin/index.html` 打开，相对路径会拼成
+   `/admin/api.php` 而返回 HTML，前端 `JSON.parse` 直接报 `Unexpected token '<'`。
+   改动 `admin/` 下的 CSS/JS 后必须递增 `index.html` 里的 `?v=YYYYMMDD`（旧脚本已在用户
+   浏览器缓存里，不换 URL 会继续按旧逻辑发请求）；同时 `nginx-ce.conf` 对 `/admin/`
+   下发 `Cache-Control: no-cache`，`.htaccess` 对 html/css/js 同样处理。
 5. **S3 私有桶**：绝不能把对象直链写进版本产物（会 `AccessDenied`）。
    写 `api.php?action=download&key=…`（下载代理现场签 5 分钟预签名 GET 再 302）。
    代理必须**白名单校验** key（只允许 data.json 里被引用过的对象）。
@@ -620,6 +699,11 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
    Tauri 客户端（`runtime=tauri-v2` 查询）也绝不回退 Electron 产物。选择顺序与既有
    `hc_pick_version_for_target` 一致（latestVersion 优先，其次 publishedAt 最新）。
 8. 语法检查用 `php -l` 并以**退出码**判定（PowerShell 管道会让输出乱码）。
+9. **自定义圆点列表要关掉原生序号**：更新日志时间轴是 `<ol class="timeline">`，浏览器会把
+   `1. 2. 3.` 画进左侧 28px 留白，正好与圆点重叠、露出半截数字（用户截图报过）。
+   `components.css` 的 `.timeline` 已写 `list-style: none`，条目的入场动画
+   `timeline-in` 与最新版圆点的呼吸光晕 `timeline-dot` 也在这里；`prefers-reduced-motion`
+   与「简流模式」由 `base.css` 全局关掉动画。新增同类列表别忘 `list-style: none`。
 
 ---
 
@@ -696,4 +780,6 @@ Tauri / SDL 已有部分隔离原生场景记录，只能证明对应平台与�
 - 联机 HUD 与 AI / 歌词共用同一窗口 owner，退房或 `closeHudWindow` 只能重算所有内容的需求，不能终止仍承载其它卡片的宿主。成员从真实活动会话投影，仅公开 `enabled` / `opacity` / 展示成员；HUD 内部快照不开放完整大厅、聊天、设置或主窗业务权限。设置在后台串行读取，只把小投影交付 UI；事件在短 UI 回合复核精确实例后按 label 投递并读取最新状态。前端等待 native listen 注册回执后再读无参快照，实时事件覆盖迟到快照，卸载须处理迟到 unlisten；Electron 与 Tauri 复用原卡片。`syncOverlays` 需要分别重算已接入的 HUD 与弹幕，不得用任一分支冒充其它联机浮层；编译 / 纯投影 / TSX 检查不证明真实窗口、玩家、DPI、穿透或组网验收。
 - Windows 弹幕窗口必须保持独立固定来源、固定 `danmaku` label、透明置顶不抢焦点和鼠标穿透；只接收当前受管会话同代次的真实聊天，配置只投影既有五字段，不能读取账号、密码或主窗设置。页面必须先注册 `launcher:event` 监听再请求 `mp:danmakuConfig`，实时消息优先于迟到快照，卸载清理 listener / resize / timer。窗口 owner 只有在精确 `Destroyed` 且 Window 与 Webview manager 双表为空后才释放；控制请求绑定单调意图序号，过期请求报 superseded。预构建边界失败可在 UI 确认无 native 副作用后恢复，builder/native/队列不确定状态必须保留 owner / Gate；源码夹具和编译不等于真实窗口、DPI、穿透、socket 或组网验收。
 - Windows 联机小窗使用固定 `mini` 来源、精确自有实例和独立窄白名单；外观只投影共享 Provider 所需字段，不读取壁纸、账号、目录或密钥。普通 close 只撤销本次显示请求并允许重开，应用退出才进入 terminal；二者都须等待精确 `Destroyed` 与 manager 双表为空后才释放 owner / Gate。状态与聊天投递不得在线程运行时内 `block_on`，前端先订阅再读快照，实时事件优先于迟到快照，卸载屏蔽迟到回调。内部 `mp:miniDrag` 不增加公开 LauncherApi 或通用 window capability；源码 / TSX 夹具不证明真实拖动、DPI、焦点、外观或联机验收。
+- 账号导入只做来源字段到 HCMCL 账号模型的映射，不猜源 OAuth 客户端：PCL 正式版与 HMCL 的微软 Client ID 不在账户文件里（构建注入 / JAR 清单），缺失时只能标为重新登录或临时可用。PCL 的 `CacheMs*ProfileJson` 是加密项，未列入解密键时名称 / UUID / 皮肤会整体丢失；HMCL 离线皮肤的本地文件与内置贴图不在导入范围，只迁移模型。新增来源字段先对照上游提交，测试用虚构凭据，不读取真实账号。
+- Modrinth App 与官方启动器导入只读固定默认位置：`%APPDATA%\ModrinthApp\app.db` 以只读 SQLite 连接读取 `minecraft_users` / `instances`（旧版 `profiles`），账号令牌只交给既有导入会话，不回传页面或日志；官方启动器实例导入必须先由后端登记与文件选择器同源的目录身份授权，再复用 `external_versions` 扫描与导入，不能新开绕过授权的复制路径。Modrinth 实例复制必须拒绝符号链接、跳过宿主生成文件、限制数量与大小、失败时只删除本次新建的实例目录；未知加载器、移动端、数据库被占用都要明确拒绝，不猜测。
 - Android 进程内 JVM 的边界必须原样保留：`JNI_CreateJavaVM` 只在 `surfaceCreated` 之后调用（GLFW 建窗要 `ANativeWindow`），屏幕尺寸与其它 JNI 查询一律带超时并可降级，跨线程调用先 `attach_current_thread` 再释放。运行时选择按 `javaVersion.majorVersion` 走「内置 / 已下载 / 有来源可下载 / 明确拒绝」四条分支，**不允许**在无来源时静默换用别的版本而不写明。`SOURCES` 只登记核对过 sha256 的条目；新增来源前先下载实测哈希，不能把「上游文件存在」当作可下载。声明的验证只到 `cargo check --target aarch64-linux-android` 与 Kotlin 编译，编译通过不等于 Forge 能起、运行时可解压、触控可用——设备端表现（尤其 Java 8/21 的真实启动与触控手感）一律标注未验证。

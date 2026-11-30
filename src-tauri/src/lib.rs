@@ -20,6 +20,7 @@ mod devmode;
 mod downloads;
 mod external_versions;
 mod instance_servers;
+mod launcher_sources;
 mod manage_open_dir;
 mod resource_updates;
 mod wallpaper;
@@ -197,6 +198,9 @@ fn operation_game_dir(channel: &str, args: &[Value], settings: &Value) -> Result
         "modpack:importFromUrl" => Some(3),
         "loaders:install" | "loaders:installInPlace" => Some(4),
         "forge:install" | "mods:install" => Some(5),
+        // 其他启动器导入：官方启动器可选目录标识在首位；Modrinth 导入在实例 ID 数组之后。
+        "launcher:scanOfficial" => Some(0),
+        "launcher:importModrinth" => Some(1),
         _ => None,
     };
     let requested = optional_index.and_then(|index| args.get(index));
@@ -452,6 +456,8 @@ async fn launcher_call_inner(
     }
     if let Some(value) = resource_updates::call(&app, &channel, &args, &settings).await? { return Ok(value); }
     let game_dir = operation_game_dir(&channel, &args, &settings)?;
+    // 其他启动器导入先于外部目录扫描：官方启动器内部登记可信目录后复用同一扫描流程。
+    if let Some(value) = launcher_sources::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }
     if let Some(value) = external_versions::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }
     if let Some(value) = instance_servers::call(&app, &channel, &args, &game_dir).await? { return Ok(value); }
     if let Some(value) = manage_open_dir::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }
@@ -823,9 +829,9 @@ mod tests {
 
     #[test]
     fn channels_are_exact_and_separated() {
-        // types.ts 全量 217 = 公开 214 + 3 个内部通道（ai:voiceState / mp:hudState / mp:miniDrag）。
-        assert_eq!(CALL_CHANNELS.len(), 217);
-        assert_eq!(CALL_CHANNELS.iter().filter(|channel| !["ai:voiceState", "mp:hudState", "mp:miniDrag"].contains(channel)).count(), 214);
+        // types.ts 全量 225 = 公开 222 + 3 个内部通道（ai:voiceState / mp:hudState / mp:miniDrag）。
+        assert_eq!(CALL_CHANNELS.len(), 225);
+        assert_eq!(CALL_CHANNELS.iter().filter(|channel| !["ai:voiceState", "mp:hudState", "mp:miniDrag"].contains(channel)).count(), 222);
         assert_eq!(SEND_CHANNELS.len(), 2);
         assert!(validate_request("settings:get", &[], CALL_CHANNELS).is_ok());
         assert!(validate_request("arbitrary:exec", &[], CALL_CHANNELS).is_err());

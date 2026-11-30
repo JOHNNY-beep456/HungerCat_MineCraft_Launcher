@@ -4613,28 +4613,22 @@ textarea.input {
   [data-skin='pcl2'] .launch-home > .launch-grid { overflow-y: auto; }
   [data-skin='pcl2'] .launch-controls { padding: 18px; gap: 16px; }
 }
-/* 窄启动面板分两行展示版本摘要与操作，避免按钮文字被挤成竖排。 */
-[data-skin='pcl2'] .launch-version-row {
-  flex-wrap: wrap;
-  gap: 12px;
-  min-width: 0;
-}
-[data-skin='pcl2'] .launch-version-summary {
-  flex: 1 1 100%;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-[data-skin='pcl2'] .launch-version-actions { width: 100%; min-width: 0; }
-[data-skin='pcl2'] .launch-version-picker { flex: 1 1 0; min-width: 0; }
-[data-skin='pcl2'] .launch-version-trigger { width: 100%; min-width: 0; }
-[data-skin='pcl2'] .launch-version-trigger svg { flex-shrink: 0; }
-[data-skin='pcl2'] .launch-version-label {
+/* 启动面板「游戏版本」行：版本名可能很长（如 1.21.8-Forge_58.10.0-Optifine_J6_pre16）。
+   放不下时整行换行，版本摘要与版本选择器各占一行；「管理」按钮不收缩、不竖排。
+   规则对所有皮肤生效——默认 glass 与 pcl2 都会在窄面板下触发。 */
+.launch-version-row { flex-wrap: wrap; gap: 12px; min-width: 0; }
+.launch-version-summary { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.launch-version-actions { flex: 1 1 auto; min-width: 0; }
+.launch-version-picker { flex: 1 1 0; min-width: 0; }
+.launch-version-trigger { width: 100%; min-width: 0; }
+.launch-version-trigger svg { flex-shrink: 0; }
+.launch-version-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-[data-skin='pcl2'] .launch-version-actions > .btn { flex-shrink: 0; white-space: nowrap; }
+.launch-version-actions > .btn { flex-shrink: 0; white-space: nowrap; }
 [data-skin='pcl2'] :is(button, input, [role='slider']):focus-visible {
   outline: 2px solid var(--fill-primary);
   outline-offset: 3px;

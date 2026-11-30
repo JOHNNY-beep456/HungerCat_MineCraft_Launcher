@@ -177,6 +177,13 @@ pub(crate) async fn build_profile_under_guard(kind:&str,mc:&str,loader:&str,targ
     let merged=pack_profile(&prepared.base,&prepared.profile,target,mc,&prepared.stage.path)?;
     cancel.check()?;prepared.stage.clean().map_err(|e|format!("加载器已构建，但安装器 staging 清理未完成：{e}"))?;Ok(merged)
 }
+/// 外部来源（如 Modrinth 实例）导入用：复用受控 Forge/NeoForge 安装事务创建实例。
+/// 调用方不得持有 root 锁；失败回滚与 staging 清理由既有安装流程处理。
+pub(crate) async fn install_instance(root:&Path,kind:&str,mc:&str,version:&str,target:&str,settings:&Value,cancel:Arc<Cancel>,progress:&Progress,log:Arc<dyn Fn(String)+Send+Sync>)->Result<String>{
+    mobile_guard()?;local_guard(settings)?;
+    let request=parse_request("forge:install",&[json!(kind),json!(mc),json!(version),json!(target)])?;
+    install_under_guard(root,&request,settings,cancel,progress,log).await
+}
 pub async fn call(app:&tauri::AppHandle,channel:&str,args:&[Value],settings:&Value,game_dir:&Path)->Result<Option<Value>>{
     let inplace=channel=="loaders:installInPlace"&&args.first().and_then(Value::as_str).is_some_and(|k|matches!(k,"forge"|"neoforge"));if !matches!(channel,"forge:versions"|"forge:install")&&!inplace{return Ok(None);}
     if channel=="forge:versions"{if args.len()!=2{return Err("forge:versions 参数数量不符".into());}let k=forge_kind(&string_arg(args,0,"加载器类型",true)?)?.to_string();let mc=string_arg(args,1,"Minecraft 版本",true)?;downloads::identifier(&mc)?;let root=downloads::operation_root(game_dir)?;let cancel=Cancel::default();let _guard=install_lock::acquire(&root,||cancel.check().is_err()).await?;return Ok(Some(json!(parse_versions(&downloads::forge_metadata(&k,&root,settings,&cancel).await?,&k,&mc)?)));}
