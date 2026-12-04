@@ -6,15 +6,15 @@
 
 ---
 
-## 当前版本：0.8.3-dev3
+## 当前版本：0.8.3-dev4
 
-修复启动面板长版本名排版与启动动画时长的开发版。
+修复透明 HUD 被画成不透明黑底的开发版。
 
-- **启动面板排版**：版本名过长时下拉按钮省略号截断，右侧「管理」按钮不再被挤成竖排；
-  窄面板下版本摘要与操作分行展示。
-- **启动动画**：启动骨架最短展示 0.5 秒，本地校验再快也不会一闪而过。
-- **版本号**：`0.8.3-dev3`（Android `versionCode` 9872）。
-- 其他启动器导入的详细支持范围见 [`docs/account-import.md`](./docs/account-import.md)。
+- **透明 HUD 恢复穿透**：桌面歌词 / AI HUD、游戏 HUD、弹幕、悬浮球、小窗不再整块显示黑底，
+  只留下卡片本身；主窗口首帧白闪防护保持不变。
+- **版本号**：`0.8.3-dev4`（Android `versionCode` 9873）。
+- 上一版（0.8.3-dev3）修复启动面板长版本名排版与启动动画最短 0.5 秒；
+  其他启动器导入的详细支持范围见 [`docs/account-import.md`](./docs/account-import.md)。
 
 ### 社区版 HCMCL CE
 
@@ -36,11 +36,23 @@
   路由：Apache 用 `server/.htaccess`，**Nginx 必须使用 `server/nginx-ce.conf`**
   （线上为 Nginx，`.htaccess` 不生效，否则 `/plugins` 与 `/api/v1/*` 会 404）。
   旧地址（`changelog.php`、`market.php`、`admin.php` 等）由同名存根 301 到新地址。
-  更新日志时间轴已去掉 `<ol>` 的原生序号（不再与圆点叠字），条目改为淡入上移、
-  最新版圆点带呼吸光晕；系统开启「减少动态效果」或简流模式时动画自动关闭。
+  全站固定采用一套**极简**外观：无玻璃模糊、无投影，但**保留全部动效**；
+  顶部只保留「浅色 / 深色」切换（原「普通｜极简」切换与 `data-mode` 已移除）。
+  打开页面有入场动画（页头落下、内容浮起、页脚淡入，后台侧栏滑入），
+  更新日志时间轴条目淡入、最新版圆点呼吸；系统开启「减少动态效果」时自动关闭。
   部署与重写见
   <https://github.com/JOHNNY-beep456/HCMCL-CE/blob/main/docs/baota-deployment.md>
 - 首版版本：`0.1.0-dev1`，桌面 Windows / macOS / Linux；Android 延后到 CE 0.2。
+
+### 独立 Lite 版 HCMCL Lite
+
+纯 C++17 + SDL2 自绘的轻量启动器，位于 `HungerCat MineCraft Launcher Lite/`（父仓库已忽略）。
+2026-12 起**仅支持 Windows**，Linux/macOS 构建与打包脚本已删除，CMake 在其它平台直接报错。
+
+- 界面统一为深色简约风格：图标侧边栏、卡片描边、统一选择器/输入框/按钮；启动页按「主视觉 → 启动配置 → 启动方式」重排，未选实例/账号时禁用启动并提示原因，数字键 1–8 切换导航。
+- Windows x64 Release 全量 CTest **18/18**；打包夹具 **8/0**；隔离解压 `--ui-smoke-test` 退出码 0。
+- 产物：`HungerCat MineCraft Launcher Lite/dist-native-20261201-ui/`（便携 ZIP、更新 ZIP 与 SHA-256），未签名、未上传。
+
 
 ### 上一版：0.8.3-dev1（账号导入无损增强）
 

@@ -20,6 +20,14 @@ const BOOT_SPLASH_MIN_MS = 500
  */
 const rootElement: HTMLElement | undefined = document.documentElement ?? undefined
 if (windowKind === null && rootElement) rootElement.dataset['window'] = 'main'
+// 透明浮层窗口（游戏 HUD / 弹幕 / AI HUD / 悬浮球 / 小窗）与主窗口共用 index.html，
+// 而 index.html 解析期的 <html> 不透明底色是为防主窗口 WebView2 白闪加的。
+// 若不清掉，整块透明窗会被这层底色画成不透明黑板（歌词卡片浮在一大块黑底上）。
+// 这里在模块求值期立即清成透明；这些窗口创建时 visible=false、内容就绪后才显示，
+// 显示前本模块已执行，因此不会看到黑闪。主窗口保留解析期底色，白闪防护不变。
+else if (rootElement && windowKind !== null && ['hud', 'danmaku', 'ai-hud', 'ai-ball', 'mini'].includes(windowKind)) {
+  rootElement.style.backgroundColor = 'transparent'
+}
 
 /**
  * 首个界面帧提交后让启动骨架淡出。

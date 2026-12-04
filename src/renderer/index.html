@@ -21,6 +21,11 @@
       它们在 `<html>` 上没有 `data-window="main"`，骨架默认 `display:none`，
       不会在透明窗口里闪出一块底板。挂载完成后由 `main.tsx` 写 `data-boot="ready"` 淡出；
       `pointer-events:none` 保证即使淡出过程中也不会挡住点击。
+
+      注意：下面 `html` 的不透明底色对**所有**窗口在解析期都生效。透明浮层窗口
+      （hud / danmaku / ai-hud / ai-ball / mini）由 `main.tsx` 在模块求值期把
+      `<html>` 的 background-color 清成 transparent，否则整块透明窗会被这层底色
+      画成不透明黑板。主窗口保留底色以防护 WebView2 首帧白闪。
     -->
     <style>
       html {
