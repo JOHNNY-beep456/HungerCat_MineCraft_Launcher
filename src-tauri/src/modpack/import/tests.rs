@@ -76,9 +76,25 @@ async fn finish_run(fixture: &Fixture, custom: Option<String>, sink: Sink) -> (R
     (result, ledger, operation, source)
 }
 
+/// 资源下载安装的整合包要把项目/版本来源写进 instance.json，供「更新」做版本校验。
 #[tokio::test]
-async fn cached_vanilla_import_uses_real_receipts_phases_marker_and_object_result() {
+async fn imported_pack_records_source_marker() {
     let fixture = Fixture::new();
+    let target = "源自资源下载";
+    let (key, operation, ledger, _source, _) = fixture.active(target);
+    *ledger.origin.lock().unwrap() = Some(json!({"source":"modrinth","slug":"fixture-pack","versionId":"abc123","versionNumber":"1.2.3"}));
+    let child_operation = operation.clone(); let child_ledger = ledger.clone(); let child_key = key.clone(); let child_sink = sink(); let root = fixture.root.clone();
+    let child = tokio::spawn(async move { run(&root, Some(target.into()), &json!({"mode":"normal"}), &child_key, &child_operation, &child_ledger, &child_sink).await });
+    let result = supervise(child, key, operation.clone(), ledger.clone(), sink()).await;
+    assert_eq!(result.unwrap(), json!({"versionId":target,"name":target}));
+    let marker: Value = serde_json::from_slice(&fs::read(fixture.root.join("versions").join(target).join("instance.json")).unwrap()).unwrap();
+    assert_eq!(marker, json!({"isolation":true,"name":target,"pack":{"source":"modrinth","slug":"fixture-pack","versionId":"abc123","versionNumber":"1.2.3"}}));
+    // 来源标记只影响展示；隔离读取仍按 isolation 生效。
+    assert!(crate::modpack::instance_isolated(&fixture.root, target, &json!({})).unwrap());
+}
+
+#[tokio::test]
+async fn cached_vanilla_import_uses_real_receipts_phases_marker_and_object_result() {    let fixture = Fixture::new();
     let (result, ledger, operation, source) = finish_run(&fixture, Some("定制实例".into()), sink()).await;
     assert_eq!(result.unwrap(), json!({"versionId":"定制实例","name":"定制实例"}));
     let target = fixture.root.join("versions/定制实例");
@@ -267,7 +283,7 @@ async fn both_source_entries_share_the_real_scheduler_and_complete_only_after_so
             captured_events.lock().unwrap().push(value);
         });
         let custom = format!("  {target}  ");
-        let result = start_with_opener(&fixture.root, request, Some(&custom), &json!({"mode":"normal"}), sink, move |request, operation, ledger, report| async move {
+        let result = start_with_opener(&fixture.root, request, Some(&custom), &json!({"mode":"normal"}), sink, None, move |request, operation, ledger, report| async move {
             assert!(operation.check().is_ok()); assert!(ledger.job.lock().unwrap().is_none()); assert!(ledger.root.lock().unwrap().is_none());
             *captured.lock().unwrap() = Some(ledger.clone());
             if matches!(request, Request::Url { .. }) {
@@ -306,7 +322,7 @@ async fn source_download_stop_joins_before_closing_late_source(drop_waiter: bool
     });
     let root = fixture.root.clone();
     let waiter = tokio::spawn(async move {
-        start_with_opener(&root, Request::Url { url:"https://example.com/fixture?private=1".into(), filename:"source.mrpack".into() }, None, &json!({"mode":"normal"}), sink, move |_, operation, ledger, report| async move {
+        start_with_opener(&root, Request::Url { url:"https://example.com/fixture?private=1".into(), filename:"source.mrpack".into() }, None, &json!({"mode":"normal"}), sink, None, move |_, operation, ledger, report| async move {
             report(json!({"percent":1})); *captured.lock().unwrap() = Some((operation.clone(), ledger.clone()));
             tokio::task::spawn_blocking(move || child_barrier.wait()).await.map_err(|_| "夹具来源下载屏障异常".to_owned())??;
             // 模拟下载已返回成功 Claim：即使入口已取消也必须先入账，之后才检查。
@@ -374,7 +390,7 @@ async fn invalid_source_arguments_return_before_registration_or_opener() {
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for (request, custom, settings) in cases {
         let called = calls.clone();
-        let error = start_with_opener(&fixture.root, request, custom, &settings, sink(), move |_, _, _, _| async move {
+        let error = start_with_opener(&fixture.root, request, custom, &settings, sink(), None, move |_, _, _, _| async move {
             called.fetch_add(1, Ordering::AcqRel); Err("不应调用夹具来源打开器".into())
         }).await.unwrap_err();
         assert!(!error.contains("secret")); assert!(!error.contains("https://")); assert!(!error.contains("http://"));
@@ -391,7 +407,7 @@ fn local_claim(fixture: &Fixture) -> super::super::download::LocalClaimFixture {
 }
 async fn start_direct_fixture<F>(root: PathBuf, target: String, transfer: super::super::download::LocalClaimFixture, observed: DirectObserved, sink: Sink, before_close: F) -> Result<Value>
 where F: FnOnce() -> Result<()> + Send + 'static {
-    start_with_opener(&root, Request::Url { url: "https://example.com/fixture?private=local".into(), filename: "source.mrpack".into() }, Some(&target), &json!({"mode":"normal"}), sink,
+    start_with_opener(&root, Request::Url { url: "https://example.com/fixture?private=local".into(), filename: "source.mrpack".into() }, Some(&target), &json!({"mode":"normal"}), sink, None,
         move |request, operation, ledger, _report| async move {
             assert!(matches!(request, Request::Url { .. }));
             *observed.lock().unwrap() = Some((operation.clone(), ledger.clone()));

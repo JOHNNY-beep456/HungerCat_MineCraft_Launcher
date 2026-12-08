@@ -131,6 +131,7 @@ export function createTauriApi(options: TauriBridgeOptions = {}): LauncherApi {
     },
     manage: {
       mods: (versionId, dirId) => call('manage:mods', versionId, dirId),
+      verify: (versionId, dirId) => call('manage:verify', versionId, dirId),
       enrichMods: (versionId, dirId) => call('manage:enrichMods', versionId, dirId),
       enrichResources: (versionId, kind, dirId) => call('manage:enrichResources', versionId, kind, dirId),
       onModsUpdated: subscribe('manage:mods-updated'),
@@ -141,7 +142,7 @@ export function createTauriApi(options: TauriBridgeOptions = {}): LauncherApi {
       deleteWorld: (versionId, worldName) => call('manage:deleteWorld', versionId, worldName),
       schematics: (versionId) => call('manage:schematics', versionId),
       deleteFile: (path) => call('manage:deleteFile', path),
-      deleteVersion: (versionId) => call('manage:deleteVersion', versionId),
+      deleteVersion: (versionId, dirId) => call('manage:deleteVersion', versionId, dirId),
       renameVersion: (versionId, newName) => call('manage:renameVersion', versionId, newName),
       openDir: (versionId, kind) => call('manage:openDir', versionId, kind)
     },
@@ -226,8 +227,9 @@ export function createTauriApi(options: TauriBridgeOptions = {}): LauncherApi {
     modpack: {
       probe: (filePath) => call('modpack:probe', filePath),
       download: (url, filename) => call('modpack:download', url, filename),
-      import: (filePath, customName, dirId) => call('modpack:import', filePath, customName, dirId),
-      importFromUrl: (url, filename, customName, dirId) => call('modpack:importFromUrl', url, filename, customName, dirId),
+      import: (filePath, customName, dirId, origin) => call('modpack:import', filePath, customName, dirId, origin),
+      importFromUrl: (url, filename, customName, dirId, origin) => call('modpack:importFromUrl', url, filename, customName, dirId, origin),
+      source: (versionId, dirId) => call('modpack:source', versionId, dirId),
       exportInventory: (versionId) => call('modpack:exportInventory', versionId),
       export: (versionId, options) => call('modpack:export', versionId, options),
       onProgress: subscribe('modpack:progress')

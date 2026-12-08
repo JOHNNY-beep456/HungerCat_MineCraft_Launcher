@@ -401,6 +401,28 @@ export interface SchematicEntry {
   size: number
 }
 
+/** 实例「校验」结果：加载器/版本配置状态 + 逐模组完整性指纹。 */
+export interface InstanceVerifyMod {
+  name: string
+  enabled: boolean
+  size: number
+  sha1: string
+  sha512: string
+  /** 归档可读且能识别出模组元数据。 */
+  jarOk: boolean
+  modId?: string
+  modVersion?: string
+  issues?: string[]
+}
+export interface InstanceVerifyResult {
+  mcVersion: string
+  loader: string | null
+  /** 版本配置（含加载器声明）哈希校验通过。 */
+  profileOk: boolean
+  issues: string[]
+  mods: InstanceVerifyMod[]
+}
+
 export interface JavaCheckResult {
   required: number
   compatible: boolean
@@ -1235,6 +1257,14 @@ export interface ModpackProbe {
   summary: string
 }
 
+/** 从「资源下载 → 整合包」安装时记录的项目与版本来源（用于版本校验与更新）。 */
+export interface ModpackOrigin {
+  source: 'modrinth' | 'curseforge'
+  slug: string
+  versionId: string
+  versionNumber: string
+}
+
 export interface UpdateCheckResult {
   /** 当前启动器版本。 */
   currentVersion: string
@@ -2061,6 +2091,8 @@ export interface LauncherApi {
   }
   manage: {
     mods: (versionId: string, dirId?: string) => Promise<ModEntry[]>
+    /** 实例「校验」：只读本地，返回模组完整性指纹与加载器/版本配置状态。 */
+    verify: (versionId: string, dirId?: string) => Promise<InstanceVerifyResult>
     /** 后台联网补齐已安装模组的名称/图标/slug（逐项 manage:mods-updated 推送）；本地模式或「仅识别资源元数据」时不发起。 */
     enrichMods: (versionId: string, dirId?: string) => Promise<boolean>
     /** 后台联网补齐已安装资源包/光影的名称/图标（逐项 resources:updated 推送）；同上受限。 */
@@ -2077,7 +2109,7 @@ export interface LauncherApi {
     deleteWorld: (versionId: string, worldName: string) => Promise<void>
     schematics: (versionId: string) => Promise<SchematicEntry[]>
     deleteFile: (path: string) => Promise<void>
-    deleteVersion: (versionId: string) => Promise<void>
+    deleteVersion: (versionId: string, dirId?: string) => Promise<void>
     renameVersion: (versionId: string, newName: string) => Promise<void>
     openDir: (versionId: string, kind: VersionDirKind) => Promise<string>
   }
@@ -2224,8 +2256,10 @@ export interface LauncherApi {
   modpack: {
     probe: (filePath: string) => Promise<ModpackProbe>
     download: (url: string, filename: string) => Promise<string>
-    import: (filePath: string, customName?: string, dirId?: string) => Promise<{ versionId: string; name: string }>
-    importFromUrl: (url: string, filename: string, customName?: string, dirId?: string) => Promise<{ versionId: string; name: string }>
+    import: (filePath: string, customName?: string, dirId?: string, origin?: ModpackOrigin) => Promise<{ versionId: string; name: string }>
+    importFromUrl: (url: string, filename: string, customName?: string, dirId?: string, origin?: ModpackOrigin) => Promise<{ versionId: string; name: string }>
+    /** 只读实例标记里的整合包来源；没有来源（本地导入 / 旧版实例）返回 null。 */
+    source: (versionId: string, dirId?: string) => Promise<ModpackOrigin | null>
     exportInventory: (versionId: string) => Promise<ModpackExportInventory>
     export: (versionId: string, options: ModpackExportOptions) => Promise<string>
     onProgress: (cb: (p: DownloadProgress) => void) => () => void

@@ -77,3 +77,45 @@ export async function findMissingDependencies(
   }
   return missing
 }
+
+/**
+ * 启动前自动补齐缺失前置：扫描实例中「有 Modrinth 来源（slug）」的已装模组，
+ * 用文件名反查其已装版本，汇总这些版本声明的必需前置中实例尚未安装者，逐个静默安装。
+ * 任何一步失败都跳过而不阻断启动；无 slug 的本地模组不做猜测，避免误装。
+ * 安装走 mods:install，进度由下载页/控制台既有通道展示。
+ */
+export async function autoFillLaunchDependencies(versionId: string, dirId?: string): Promise<void> {
+  try {
+    const list = await window.api.installed.list()
+    const entry = (list as Array<{ id: string; mcVersion?: string; loader?: string | null }>).find((e) => e.id === versionId)
+    if (!entry?.mcVersion) return
+    const target: DepTarget = { id: versionId, dirId, mcVersion: entry.mcVersion, loader: entry.loader ?? null }
+    const mods = await window.api.manage.mods(versionId, dirId)
+    const tracked = mods.filter((m) => m.enabled && typeof m.slug === 'string' && m.slug.length > 0)
+    if (tracked.length === 0) return
+    const missing = new Map<string, DepMissing>()
+    await Promise.all(
+      tracked.map(async (m) => {
+        try {
+          const vs = await window.api.mods.versions(m.slug as string, target.loader ? [target.loader] : [], [target.mcVersion])
+          const installed = vs.find((v) => v.files.some((f) => f.filename.toLowerCase() === m.name.toLowerCase()))
+          if (!installed) return
+          for (const d of await findMissingDependencies(installed, target, 'mod')) missing.set(d.projectId, d)
+        } catch {
+          /* 单个模组查询失败不影响其余补齐 */
+        }
+      })
+    )
+    for (const d of missing.values()) {
+      const f = d.version.files.find((x) => x.primary) ?? d.version.files[0]
+      if (!f) continue
+      try {
+        await window.api.mods.install(f.url, f.filename, versionId, 'mod', f.size, dirId)
+      } catch {
+        /* 补齐失败不阻断启动；用户可在实例管理里手动安装 */
+      }
+    }
+  } catch {
+    /* 启动前补齐属增强能力，整体失败时静默放行 */
+  }
+}

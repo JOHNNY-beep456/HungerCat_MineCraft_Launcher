@@ -58,11 +58,13 @@ struct Ledger {
     anchor: Mutex<Option<Arc<Directory>>>,
     remote: remote::Session,
     generated: Mutex<Option<downloads::InstanceBuild>>,
+    /// 资源下载安装时记录的项目/版本来源；写入 instance.json 的 pack 字段。
+    origin: Mutex<Option<Value>>,
     unknown: AtomicBool,
     published: AtomicBool,
 }
 impl Ledger {
-    fn new() -> Self { Self { source: Mutex::new(None), stage: Arc::new(Mutex::new(None)), root: Mutex::new(None), job: Mutex::new(None), anchor: Mutex::new(None), remote: remote::Session::new(), generated: Mutex::new(None), unknown: AtomicBool::new(false), published: AtomicBool::new(false) } }
+    fn new() -> Self { Self { source: Mutex::new(None), stage: Arc::new(Mutex::new(None)), root: Mutex::new(None), job: Mutex::new(None), anchor: Mutex::new(None), remote: remote::Session::new(), generated: Mutex::new(None), origin: Mutex::new(None), unknown: AtomicBool::new(false), published: AtomicBool::new(false) } }
     fn source(&self) -> Result<Arc<Input>> { self.source.lock().map_err(|_| "导入来源台账不可用")?.clone().ok_or_else(|| "导入来源尚未建立".into()) }
     fn stage_path(&self) -> Result<PathBuf> { Ok(self.stage.lock().map_err(|_| "实例台账不可用")?.as_ref().ok_or("实例暂存尚未建立")?.path().to_path_buf()) }
     fn verify_root(&self) -> Result<()> { self.anchor.lock().map_err(|_| "导入根目录台账不可用")?.as_ref().ok_or("导入根目录未登记")?.verify() }
@@ -232,7 +234,7 @@ async fn open_source(app: AppHandle, request: Request, operation: Arc<Operation>
 }
 
 /// picker、已有能力与 URL 共用此调度器；测试只替换来源打开，不替换生产编排或收尾。
-async fn start_with_opener<F, Fut>(root: &Path, request: Request, custom_name: Option<&str>, settings: &Value, sink: Sink, opener: F) -> Result<Value>
+async fn start_with_opener<F, Fut>(root: &Path, request: Request, custom_name: Option<&str>, settings: &Value, sink: Sink, origin: Option<Value>, opener: F) -> Result<Value>
 where F: FnOnce(Request, Arc<Operation>, Arc<Ledger>, Sink) -> Fut + Send + 'static,
       Fut: Future<Output = Result<()>> + Send + 'static {
     let custom = check_request(&request, custom_name, settings)?;
@@ -240,6 +242,7 @@ where F: FnOnce(Request, Arc<Operation>, Arc<Ledger>, Sink) -> Fut + Send + 'sta
         Request::Existing(_) => "本地整合包".into(), Request::Url { filename, .. } => filename.clone(),
     });
     let operation = Arc::new(Operation::new()); let ledger = Arc::new(Ledger::new());
+    *ledger.origin.lock().map_err(|_| "导入来源台账不可用")? = origin;
     let key = register(operation.clone(), ledger.clone())?;
     let source_sink = source_reporter(sink.clone(), format!("modpack-import:{key}"), title);
     let mut waiting = Waiting { operation: operation.clone(), armed: true };
@@ -260,14 +263,14 @@ where F: FnOnce(Request, Arc<Operation>, Arc<Ledger>, Sink) -> Fut + Send + 'sta
 }
 
 /// 已授权 picker 或已存在下载能力的本地入口。
-pub(super) async fn start(app: &AppHandle, root: &Path, value: &str, custom_name: Option<&str>, settings: &Value) -> Result<Value> {
+pub(super) async fn start(app: &AppHandle, root: &Path, value: &str, custom_name: Option<&str>, settings: &Value, origin: Option<Value>) -> Result<Value> {
     let app = app.clone();
-    start_with_opener(root, Request::Existing(value.into()), custom_name, settings, reporter(&app), move |request, operation, ledger, sink| open_source(app, request, operation, ledger, sink)).await
+    start_with_opener(root, Request::Existing(value.into()), custom_name, settings, reporter(&app), origin, move |request, operation, ledger, sink| open_source(app, request, operation, ledger, sink)).await
 }
 /// URL 来源直接取得独占 Claim，复用唯一 supervisor；不调用公共 download/start。
-pub(super) async fn start_from_url(app: &AppHandle, root: &Path, url: &str, filename: &str, custom_name: Option<&str>, settings: &Value) -> Result<Value> {
+pub(super) async fn start_from_url(app: &AppHandle, root: &Path, url: &str, filename: &str, custom_name: Option<&str>, settings: &Value, origin: Option<Value>) -> Result<Value> {
     let app = app.clone();
-    start_with_opener(root, Request::Url { url: url.into(), filename: filename.into() }, custom_name, settings, reporter(&app), move |request, operation, ledger, sink| open_source(app, request, operation, ledger, sink)).await
+    start_with_opener(root, Request::Url { url: url.into(), filename: filename.into() }, custom_name, settings, reporter(&app), origin, move |request, operation, ledger, sink| open_source(app, request, operation, ledger, sink)).await
 }
 
 async fn supervise(child: tokio::task::JoinHandle<Result<Value>>, key: String, operation: Arc<Operation>, ledger: Arc<Ledger>, sink: Sink) -> Result<Value> {
@@ -352,7 +355,10 @@ async fn run(root: &Path, custom: Option<String>, settings: &Value, key: &str, o
         if profile.get("id").and_then(Value::as_str) != Some(target.as_str()) || profile.get("clientVersion").and_then(Value::as_str) != profile.get("jar").and_then(Value::as_str) { return Err("整包 profile 与目标不一致".into()); }
         let bytes = serde_json::to_vec_pretty(&profile).map_err(|_| "版本配置序列化失败")?;
         if bytes.len() > JSON_CAP { return Err("版本配置超过 4 MiB".into()); }
-        let marker = serde_json::to_vec(&json!({"isolation":true,"name":name})).map_err(|_| "实例隔离标记序列化失败")?;
+        // 来源随实例落盘，供「资源下载」做版本校验与更新；本地导入没有来源时保持旧格式。
+        let pack = book.origin.lock().map_err(|_| "导入来源台账不可用")?.clone();
+        let marker_value = match pack { Some(pack) => json!({"isolation":true,"name":name,"pack":pack}), None => json!({"isolation":true,"name":name}) };
+        let marker = serde_json::to_vec(&marker_value).map_err(|_| "实例隔离标记序列化失败")?;
         let mut slot = book.stage.lock().map_err(|_| "实例台账不可用")?; let stage = slot.as_mut().ok_or("实例暂存丢失")?;
         stage.host_write(&format!("{target}.json"), bytes.as_slice(), bytes.len() as u64, false, &c)?;
         stage.host_write("instance.json", marker.as_slice(), marker.len() as u64, false, &c)?;

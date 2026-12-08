@@ -82,6 +82,8 @@
   "acc.importFileHint": "来源文件：{file}",
   "acc.importRegistryHint": "只读访问本机 Windows 当前用户的 PCL2 注册表，不修改源数据；也可在下方选择导出的 .reg 文件。",
   "acc.importRegistry": "读取本机 PCL2",
+  "acc.importOfficialAutoHint": "只读读取官方启动器最近一次登录的账号；令牌缺失或过期时会要求重新登录。",
+  "acc.importOfficialAuto": "读取官方启动器账号",
   "acc.importChooseFile": "选择来源文件",
   "acc.importReading": "读取中…",
   "acc.importWaiting": "请选择文件或等待读取完成",

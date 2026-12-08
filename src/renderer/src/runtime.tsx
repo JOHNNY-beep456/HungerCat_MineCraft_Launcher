@@ -8,8 +8,9 @@ import {
   useState,
   type ReactNode
 } from 'react'
-import type { DownloadProgress, LaunchEvent, LaunchOptions, LaunchState, ModpackProbe } from '@shared/types'
+import type { DownloadProgress, LaunchEvent, LaunchOptions, LaunchState, ModpackOrigin, ModpackProbe } from '@shared/types'
 import { diagnoseLaunch, type LaunchReport } from './launch-diagnosis'
+import { autoFillLaunchDependencies } from './pages/shared/mod-dependencies'
 import { activeGameDir, useApp } from './store'
 
 /**
@@ -84,7 +85,7 @@ interface RuntimeState {
    * 放在全局而不是「资源下载」页组件里：整合包的下载 + 解析动辄几十秒，用户很可能
    * 中途切到别的页面；状态挂在页面组件上会随卸载一起丢掉，下载完成后弹窗再也不出现。
    */
-  modpackPending: { temp: string; probe: ModpackProbe } | null
+  modpackPending: { temp: string; probe: ModpackProbe; origin?: ModpackPendingOrigin } | null
   triggerFly: (x: number, y: number) => void
   installVersion: (id: string, dirId?: string) => Promise<void>
   cancelDownload: () => void
@@ -98,12 +99,15 @@ interface RuntimeState {
   /** 关闭启动异常报告弹窗。 */
   dismissLaunchReport: () => void
   /** 整合包下载 + 解析完成后登记待导入项（弹窗由 Shell 层的 ModpackImportDialog 呈现）。 */
-  beginModpackImport: (temp: string, probe: ModpackProbe) => void
+  beginModpackImport: (temp: string, probe: ModpackProbe, origin?: ModpackPendingOrigin) => void
   /** 关闭 / 取消整合包导入。 */
   clearModpackPending: () => void
 }
 
 const RuntimeContext = createContext<RuntimeState | null>(null)
+
+/** 待导入整合包的来源：持久化的项目/版本 + 本次导入的建议目录与基础名（不落盘）。 */
+export type ModpackPendingOrigin = ModpackOrigin & { dirId?: string; baseName?: string }
 
 /**
  * 仅包含「稳定」动作回调（引用在正常运行期间不变），供仅需触发动作的大列表页
@@ -126,7 +130,7 @@ interface RuntimeActions {
   /** 关闭启动异常报告弹窗。 */
   dismissLaunchReport: () => void
   /** 整合包下载 + 解析完成后登记待导入项（弹窗由 Shell 层的 ModpackImportDialog 呈现）。 */
-  beginModpackImport: (temp: string, probe: ModpackProbe) => void
+  beginModpackImport: (temp: string, probe: ModpackProbe, origin?: ModpackPendingOrigin) => void
   /** 关闭 / 取消整合包导入。 */
   clearModpackPending: () => void
 }
@@ -152,7 +156,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
   const [javaPrompt, setJavaPrompt] = useState<{ required: number } | null>(null)
   /** 移动端点击启动时的说明弹窗；桌面平台永远不会置真。 */
   const [platformBlocked, setPlatformBlocked] = useState(false)
-  const [modpackPending, setModpackPending] = useState<{ temp: string; probe: ModpackProbe } | null>(null)
+  const [modpackPending, setModpackPending] = useState<{ temp: string; probe: ModpackProbe; origin?: ModpackPendingOrigin } | null>(null)
   const [flyFrom, setFlyFrom] = useState<{ x: number; y: number; key: number } | null>(null)
   const pendingLaunchRef = useRef<LaunchOptions | null>(null)
 
@@ -323,6 +327,8 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
       } catch {
         /* fall through — the main process will surface any Java error */
       }
+      // 启动前自动补齐缺失前置（仅对有 Modrinth 来源的已装模组生效）；失败不阻断启动。
+      await autoFillLaunchDependencies(opts.versionId)
       await doLaunch(opts)
     },
     [doLaunch]
@@ -389,7 +395,7 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
 
   const clearLog = useCallback(() => setLaunchLog([]), [])
   const dismissLaunchReport = useCallback(() => setLaunchReport(null), [])
-  const beginModpackImport = useCallback((temp: string, probe: ModpackProbe) => setModpackPending({ temp, probe }), [])
+  const beginModpackImport = useCallback((temp: string, probe: ModpackProbe, origin?: ModpackPendingOrigin) => setModpackPending({ temp, probe, origin }), [])
   const clearModpackPending = useCallback(() => setModpackPending(null), [])
 
   const triggerFly = useCallback((x: number, y: number) => {

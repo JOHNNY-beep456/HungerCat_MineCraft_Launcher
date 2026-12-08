@@ -82,6 +82,8 @@
   "acc.importFileHint": "Source file: {file}",
   "acc.importRegistryHint": "Reads only the current Windows user’s local PCL2 registry settings without changing the source data. You can also choose an exported .reg file below.",
   "acc.importRegistry": "Read local PCL2 accounts",
+  "acc.importOfficialAutoHint": "Read-only: imports the account last signed in to the official launcher. You will be asked to sign in again if the token is missing or expired.",
+  "acc.importOfficialAuto": "Read official launcher account",
   "acc.importChooseFile": "Choose source file",
   "acc.importReading": "Reading…",
   "acc.importWaiting": "Choose a file or wait for reading to finish",

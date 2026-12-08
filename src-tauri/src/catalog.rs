@@ -42,7 +42,13 @@ fn api_client() -> Result<&'static Client> {
 fn transfer_client() -> Result<&'static Client> {
     static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
     CLIENT.get_or_init(|| Client::builder().use_rustls_tls().connect_timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none()).user_agent(UA).pool_max_idle_per_host(16)
+        .redirect(reqwest::redirect::Policy::none()).user_agent(UA).pool_max_idle_per_host(32)
+        // 单模组/导出下载慢的主因：默认 HTTP/1.1 单流 + h2 默认 64KB 流窗口在高带宽延迟积链路上频繁停等。
+        // 启用 h2（ALPN）、放大流/连接窗口并开自适应窗口、关闭 Nagle，可显著提升单连接吞吐。
+        .tcp_nodelay(true)
+        .http2_adaptive_window(true)
+        .http2_initial_stream_window_size(Some(2 * 1024 * 1024))
+        .http2_initial_connection_window_size(Some(4 * 1024 * 1024))
         .build().ok()).as_ref().ok_or_else(|| "无法初始化资源下载客户端".to_owned())
 }
 
@@ -530,6 +536,21 @@ async fn bind_modrinth_download(file_url: &str, filename: &str, settings: &Value
         .unwrap_or_else(|| Err("用户下载文件未在官方 Modrinth 版本中找到".into()))
 }
 
+/// 整合包成员按官方 URL 绑定元数据，不要求本地安装名等于官方文件名。
+/// 中文社区包常给成员加中文前缀 / 「副本」等改名（安装目标仍用清单 path），
+/// 若沿用导出路径的「本地名 == 官方名」校验会把这类合法包整体判失败。
+async fn bind_modrinth_pack_by_url(file_url: &str, settings: &Value) -> Result<BoundDownload> {
+    let url = official_download_url(file_url, "modrinth")?;
+    let version_id = modrinth_version_from_url(&url)?;
+    let raw = remote(endpoint(MR, &["version", &version_id])?, settings, false).await?;
+    if text(&raw, "id") != version_id { return Err("Modrinth 官方版本 id 不匹配".into()); }
+    let files = raw.get("files").and_then(Value::as_array).ok_or("Modrinth 官方版本缺少文件列表")?;
+    let file = files.iter().find(|file| text(file, "url") == file_url)
+        .ok_or("整合包成员地址未在官方 Modrinth 版本中找到")?;
+    let filename = text(file, "filename");
+    bound_modrinth_file(file, Some(file_url), &filename)
+}
+
 async fn bind_curseforge_download(file_url: &str, filename: &str, kind: &str, settings: &Value) -> Result<BoundDownload> {
     let url = official_download_url(file_url, "curseforge")?;
     let file_id = curseforge_file_id_from_url(&url)?;
@@ -731,11 +752,14 @@ fn validate_pack_modrinth_declared(bound: &BoundDownload, size: u64, sha1: Optio
 pub(crate) async fn prepare_pack_modrinth(file_url: &str, original_filename: &str, size: u64, declared_sha1: Option<&str>, declared_sha512: Option<&str>, settings: &Value) -> Result<BoundDownload> {
     pack_download_allowed(settings)?;
     pack_modrinth_declaration(size, declared_sha1, declared_sha512)?;
+    // 本地安装名（清单 path 的末级）仍须安全，但允许与官方文件名不同（改名包）。
+    leaf(original_filename)?;
     let url = official_download_url(file_url, "modrinth")?;
     if file_url.len() > 8192 || file_url.chars().any(char::is_control) || url.port().is_some_and(|port| port != 443) {
         return Err("整合包 Modrinth 下载地址不安全".into());
     }
-    let bound = prepare_export_download(file_url, original_filename, Some(size), settings).await?;
+    let bound = bind_modrinth_pack_by_url(file_url, settings).await?;
+    validate_export_bound(&bound, Some(size))?;
     validate_pack_modrinth_declared(&bound, size, declared_sha1, declared_sha512)?;
     Ok(bound)
 }
@@ -809,7 +833,7 @@ pub(crate) async fn write_export_download(bound: BoundDownload, file: File, canc
     validate_export_bound(&bound, None)?;
     cancel.check()?;
     let client = transfer_client()?;
-    let (sender, receiver) = tokio::sync::mpsc::channel(2);
+    let (sender, receiver) = tokio::sync::mpsc::channel(8);
     let expected = bound.clone();
     let writer_cancel = cancel.clone();
     let worker = tokio::task::spawn_blocking(move || export_writer(file, expected, receiver, writer_cancel, progress));
@@ -833,7 +857,7 @@ pub(crate) async fn write_export_download(bound: BoundDownload, file: File, canc
             let Some(chunk) = next else { break; };
             received = received.checked_add(chunk.len() as u64).ok_or("资源导出大小溢出")?;
             if received > bound.size || received > FILE_CAP { return Err("资源导出超过官方声明大小".into()); }
-            for bytes in chunk.chunks(64 * 1024) {
+            for bytes in chunk.chunks(256 * 1024) {
                 tokio::select! {
                     biased;
                     _ = cancel.cancelled() => return Err("导出下载已取消".into()),
@@ -1152,6 +1176,67 @@ fn list_content(root: &Path, settings: &Value, id: &str, kind: &str) -> Result<V
         out.sort_by_key(|item| std::cmp::Reverse(item["size"].as_u64().unwrap_or(0)));
     } else { out.sort_by(|a, b| text(a, "name").to_lowercase().cmp(&text(b, "name").to_lowercase())); }
     Ok(Value::Array(out))
+}
+
+/// 计算本地文件 SHA-1 / SHA-512，供「校验」展示完整性指纹。
+fn file_hashes(path: &Path) -> Result<(String, String)> {
+    let mut file = File::open(path).map_err(|_| "无法读取待校验文件")?;
+    let mut sha1 = Sha1::new();
+    let mut sha512 = Sha512::new();
+    let mut buffer = [0u8; 1024 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|_| "读取待校验文件失败")?;
+        if count == 0 { break; }
+        sha1.update(&buffer[..count]);
+        sha512.update(&buffer[..count]);
+    }
+    Ok((format!("{:x}", sha1.finalize()), format!("{:x}", sha512.finalize())))
+}
+
+/// 实例「校验」：加载器类型与版本配置完整性 + 每个模组的归档/元数据可读性与哈希指纹。
+/// 只读本地，不联网；单个坏文件只标记该行，不让整次校验失败。
+fn verify_instance(root: &Path, settings: &Value, id: &str) -> Result<Value> {
+    leaf(id)?;
+    let mut issues: Vec<String> = Vec::new();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let (mc, loader, profile_ok) = match crate::resource_updates::capture_install_profile(root, id, &cancel) {
+        Ok(profile) => (profile.mc_version.clone(), profile.loader.clone(), true),
+        Err(error) => {
+            issues.push(format!("版本配置或加载器校验失败：{error}"));
+            (String::new(), None, false)
+        }
+    };
+    let run = run_dir(root, settings, id)?;
+    let dir = child(&run, &["mods"])?;
+    let mut mods = Vec::new();
+    if metadata(&dir)?.is_some() {
+        required_dir(&dir)?;
+        for entry in fs::read_dir(&dir).map_err(|_| "无法列出模组目录")? {
+            let row = (|| -> Result<Option<Value>> {
+                let entry = entry.map_err(|_| "无法读取模组目录项")?;
+                let name = entry.file_name().into_string().map_err(|_| "文件名不是有效 UTF-8")?;
+                leaf(&name)?;
+                let info = entry.file_type().map_err(|_| "无法读取文件类型")?;
+                if info.is_symlink() || !info.is_file() { return Ok(None); }
+                let path = child(&dir, &[&name])?;
+                let info = required_file(&path)?;
+                let enabled = !name.ends_with(".disabled");
+                let real_name = if enabled { name.as_str() } else { name.strip_suffix(".disabled").unwrap_or(&name) };
+                if !extension_allowed(real_name, "mods") { return Ok(None); }
+                let (sha1, sha512) = file_hashes(&path)?;
+                let identity = mod_metadata::mod_identity(&path, info.len());
+                let mut row = json!({"name":real_name,"enabled":enabled,"size":info.len(),"sha1":sha1,"sha512":sha512,"jarOk":identity.is_some()});
+                match identity {
+                    Some((mod_id, mod_version)) => { row["modId"] = json!(mod_id); row["modVersion"] = json!(mod_version); }
+                    None => { row["issues"] = json!(["归档损坏或不是可识别的模组 JAR"]); }
+                }
+                Ok(Some(row))
+            })();
+            if let Ok(Some(row)) = row { mods.push(row); }
+        }
+    }
+    mods.sort_by(|a, b| text(a, "name").to_lowercase().cmp(&text(b, "name").to_lowercase()));
+    Ok(json!({"mcVersion":mc,"loader":loader,"profileOk":profile_ok,"issues":issues,"mods":mods}))
 }
 /* ------------------------------------------------------------------ */
 /* 已安装资源的联网元数据补齐（Electron enrichMods / enrichResources 的移植）。   */
@@ -1687,7 +1772,7 @@ fn quarantine_version(root: &Path, storage: &Storage, id: &str) -> Result<Value>
 }
 
 fn local_call<R: Runtime>(app: &AppHandle<R>, storage: &Storage, channel: &str, args: &[Value], settings: &Value, game_dir: &Path) -> Result<Value> {
-    let dir_id = if channel == "manage:mods" { string_arg(args, 1, 128, false)? } else { String::new() };
+    let dir_id = if matches!(channel, "manage:mods" | "manage:verify" | "manage:deleteVersion") { string_arg(args, 1, 128, false)? } else { String::new() };
     let root = root_for(settings, game_dir, &dir_id)?;
     if root.parent().is_none() || root.file_name().is_none() { return Err("禁止将文件系统根目录作为游戏目录".into()); }
     match channel {
@@ -1708,6 +1793,10 @@ fn local_call<R: Runtime>(app: &AppHandle<R>, storage: &Storage, channel: &str, 
         "manage:mods" => {
             count(args, 1, 2)?;
             return list_content(&root, settings, &string_arg(args, 0, 240, true)?, "mods");
+        }
+        "manage:verify" => {
+            count(args, 1, 2)?;
+            return verify_instance(&root, settings, &string_arg(args, 0, 240, true)?);
         }
         "resources:list" => {
             count(args, 2, 2)?;
@@ -1778,7 +1867,8 @@ fn local_call<R: Runtime>(app: &AppHandle<R>, storage: &Storage, channel: &str, 
             Ok(Value::Null)
         }
         "manage:deleteVersion" => {
-            count(args, 1, 1)?;
+            // 第二参数为版本目录标识（可空）；导入整合包可装到非生效目录，必须按目录定向删除。
+            count(args, 1, 2)?;
             quarantine_version(&root, storage, &string_arg(args, 0, 240, true)?)
         }
         "manage:renameVersion" => {
@@ -1796,7 +1886,7 @@ pub async fn call<R: Runtime>(app: &AppHandle<R>, channel: &str, args: &[Value],
         "mods:project" => return project(args, settings).await.map(Some),
         "mods:versions" => return versions(args, settings).await.map(Some),
         "mods:install" | "mods:installFabricApi" | "mods:installOfflineTranslate" => return install::call(app, channel, args, settings, game_dir).await.map(Some),
-        "resources:list" | "resources:remove" | "manage:mods" | "manage:schematics"
+        "resources:list" | "resources:remove" | "manage:mods" | "manage:schematics" | "manage:verify"
         | "manage:enrichMods" | "manage:enrichResources"
         | "manage:toggleMod" | "manage:deleteMod" | "manage:installLocalMod"
         | "manage:installLocalResource" | "manage:deleteWorld" | "manage:deleteFile"
@@ -1977,6 +2067,28 @@ mod tests {
         assert_eq!(run_dir(&second.0, &json!({}), "same").unwrap(), second.0);
         fs::write(first.0.join("versions/same/instance.json"), b"invalid").unwrap();
         assert!(run_dir(&first.0, &json!({}), "same").is_err());
+    }
+
+    #[test]
+    fn version_delete_targets_requested_directory_only() {
+        let active = Fixture::new("delete-active");
+        let other = Fixture::new("delete-other");
+        for root in [&active.0, &other.0] {
+            let version = root.join("versions/same");
+            fs::create_dir_all(&version).unwrap();
+            fs::write(version.join("same.json"), br#"{"id":"same"}"#).unwrap();
+            fs::write(version.join("instance.json"), br#"{"isolation":true}"#).unwrap();
+        }
+        let storage = Storage::open(active.0.join("appdata")).unwrap();
+        let settings = json!({"versionDirs":[{"id":"other","alias":"其他","path":path_text(&other.0).unwrap()}]});
+        // 导入整合包可选非生效目录；删除必须按 dirId 定向，否则会删错或报目录不存在。
+        assert_eq!(fs::canonicalize(root_for(&settings, &active.0, "other").unwrap()).unwrap(), fs::canonicalize(&other.0).unwrap());
+        assert_eq!(fs::canonicalize(root_for(&settings, &active.0, "").unwrap()).unwrap(), fs::canonicalize(&active.0).unwrap());
+        assert!(root_for(&settings, &active.0, "missing").is_err());
+        quarantine_version(&root_for(&settings, &active.0, "other").unwrap(), &storage, "same").unwrap();
+        assert!(!other.0.join("versions/same").exists());
+        assert!(active.0.join("versions/same/same.json").is_file());
+        assert!(active.0.join("versions/same/instance.json").is_file());
     }
 
     #[test]

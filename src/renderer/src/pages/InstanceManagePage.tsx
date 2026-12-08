@@ -5,7 +5,8 @@ import type {
   ModrinthProject,
   ResourceFile,
   ResourceUpdateInfo,
-  SchematicEntry
+  SchematicEntry,
+  InstanceVerifyResult
 } from '@shared/types'
 import { activeGameDir, useApp } from '../store'
 import { useRuntimeActions } from '../runtime'
@@ -88,6 +89,10 @@ export function InstanceManagePage({
   const [renameValue, setRenameValue] = useState(versionId)
   const [renameError, setRenameError] = useState<string | null>(null)
   const [modDetail, setModDetail] = useState<ModEntry | null>(null)
+  // 实例「校验」：模组完整性 + 加载器类型/版本配置状态（只读本地，不联网）。
+  const [verify, setVerify] = useState<InstanceVerifyResult | null>(null)
+  const [verifying, setVerifying] = useState(false)
+  const [verifyError, setVerifyError] = useState<string | null>(null)
 
   // 资源更新检测（只接收当前目录快照、本次扫描的完整结果）
   const [resFilter, setResFilter] = useState<ResFilter>('all')
@@ -503,7 +508,7 @@ export function InstanceManagePage({
     setDeleting(true)
     setNotice(null)
     try {
-      await window.api.manage.deleteVersion(versionId)
+      await window.api.manage.deleteVersion(versionId, targetDirId)
       if (settings.disabledVersions.includes(versionId)) {
         await updateSettings({ disabledVersions: settings.disabledVersions.filter((v) => v !== versionId) })
       }
@@ -698,6 +703,21 @@ export function InstanceManagePage({
     if (ok) void reload()
   }
 
+  /** 实例「校验」：读取后端只读校验结果（模组哈希/元数据 + 加载器与版本配置状态）。 */
+  const runVerify = async (): Promise<void> => {
+    setVerifying(true)
+    setVerifyError(null)
+    try {
+      const result = (await window.api.manage.verify(versionId, targetDirId)) as InstanceVerifyResult
+      setVerify(result)
+    } catch (err) {
+      setVerify(null)
+      setVerifyError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setVerifying(false)
+    }
+  }
+
   return (
     <div className="flex h-full flex-col gap-5">
       <InstanceHeader
@@ -745,6 +765,49 @@ export function InstanceManagePage({
             </div>
           )}
         </>
+      )}
+
+      {/* 模组「校验」：完整性指纹 + 加载器类型/版本配置状态 */}
+      {tab === 'mods' && (
+        <div className="shrink-0 flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <button className="btn btn-secondary h-8 px-3 text-[13px]" disabled={verifying} onClick={() => void runVerify()}>
+              {verifying ? t('ins.verifying') : t('ins.verify')}
+            </button>
+            {verify && (
+              <span className="caption" style={{ opacity: 0.7 }}>
+                {t('ins.verifySummary', { ok: verify.mods.filter((m) => m.jarOk).length, total: verify.mods.length })}
+              </span>
+            )}
+          </div>
+          {verifyError && (
+            <div role="alert" className="caption rounded-xl px-3 py-2" style={{ background: 'var(--fill-secondary)' }}>
+              {verifyError}
+            </div>
+          )}
+          {verify && (
+            <div className="rounded-xl px-3 py-2 flex flex-col gap-1" style={{ background: 'var(--fill-secondary)' }}>
+              <div className="caption">
+                {t('ins.verifyLoader', {
+                  loader: verify.loader ?? t('ins.verifyNoLoader'),
+                  mc: verify.mcVersion || '-',
+                  status: verify.profileOk ? t('ins.verifyProfileOk') : t('ins.verifyProfileBad')
+                })}
+              </div>
+              {verify.issues.map((s, i) => (
+                <div key={i} className="caption" style={{ color: 'var(--fill-danger)' }}>{s}</div>
+              ))}
+              {verify.mods.filter((m) => !m.jarOk || (m.issues && m.issues.length > 0)).map((m) => (
+                <div key={m.name} className="caption" style={{ color: 'var(--fill-danger)' }}>
+                  {m.name}: {(m.issues ?? []).join('；') || t('ins.verifyBadJar')}
+                </div>
+              ))}
+              {verify.profileOk && verify.issues.length === 0 && verify.mods.every((m) => m.jarOk) && (
+                <div className="caption" style={{ color: 'var(--fill-success)' }}>{t('ins.verifyAllOk')}</div>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">

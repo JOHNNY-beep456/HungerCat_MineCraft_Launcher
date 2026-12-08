@@ -108,6 +108,17 @@ jobs:
       - name: 构建 NSIS(.exe) + MSI
         run: npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
 
+      # 便携版：exe + easytier/ + portable.flag；启动器据此把数据与游戏目录放在解压目录。
+      - name: 打包便携 ZIP
+        shell: pwsh
+        run: |
+          $v = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          ./scripts/package-portable.ps1 `
+            -Arch '${{ matrix.arch }}' `
+            -Version $v `
+            -ExeDir "src-tauri/target/${{ matrix.target }}/release" `
+            -OutDir 'dist-portable'
+
       # Tauri 没有 MSIX 目标，用 Windows SDK 的 makeappx 单独封装；
       # 结构（exe + easytier/ + Assets + AppxManifest）与 NSIS 安装后的文件一致。
       - name: 封装 MSIX
@@ -128,6 +139,8 @@ jobs:
           path: |
             src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
             src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+            dist-portable/*.zip
+            dist-portable/*.sha256
             dist-msix/*.msix
             dist-msix/*.cer
 
@@ -374,30 +387,26 @@ jobs:
             ## 更新日志
 
             ### 新增
-            - **自定义背景色**（设置 → 通用 → 自定义背景色）：可选 1 / 2 / 3 种颜色 ——
-              1 种为纯色，2 种为渐变并可选择纵向 / 横向 / 斜向，3 种为三色渐变，带实时预览。
-              仅在背景色真正生效时可调：界面主题固定了背景、已设置自定义壁纸、或处于极简模式时，
-              子控件会置灰并写明原因（总开关仍可关闭）。
-
-            ### 变更
-            - **启动检查移入载入界面**：主页安全联网核对改为在载入遮罩里完成（最长 3 秒）再露出界面，
-              遮罩上显示当前步骤。超过 3 秒会先放行，检查在后台继续。
-            - 点任一背景预设会自动关闭自定义背景色，回到预设。
-
-            ### 性能
-            - 首帧静态启动骨架，样式表解析前不再闪白底。
-            - 桥接安装后业务入口 chunk 与原生事件注册并行加载。
-            - 页面按需加载：入口 bundle 437 kB → 164 kB（未压缩），冷启动需解析的 JS 约少 27%。
-            - 皮肤 / 披风补全、版本目录、内存读数等非首屏请求改到首个空闲帧。
+            - **整合包更新**：从「资源下载 → 整合包」安装的实例会记录项目与版本；
+              项目详情页显示「已安装 vX」，有新版本时可一键「更新到 vY」（装为新实例，旧实例保留）。
+            - **Windows 便携版**：附带 `portable.flag` 的免安装 ZIP，设置/账号与游戏目录都在解压目录。
 
             ### 修复
-            - 主页「标题栏下一条空白带 + 启动按钮消失」：外壳改用 `fixed inset-0` 钉在视口上，
-              不再受祖先高度链影响。
+            - 资源下载「版本」筛选支持并默认「全部」，不再强制锁定最新正式版。
+            - 修复导入到非默认版本目录的整合包实例无法删除（删除现在按目录定向，避免误删同名实例）。
+            - 整合包导出会写入真实加载器版本，导出再导入可还原 Fabric / Quilt / Forge / NeoForge。
+            - Forge 整合包只声明裸版本号（如 `47.2.0`）时自动绑定为 `1.20.1-47.2.0`。
+            - 单模组下载启用 HTTP/2 与大窗口；启动前静默补齐缺失前置（失败不阻断启动）。
+            - 实例管理新增「校验」：只读检查模组完整性与加载器类型/状态。
+
+            ### 性能
+            - 首帧静态启动骨架；页面按需加载；非首屏请求延后到空闲帧。
 
             ## 产物
 
             - **Windows**
               - `.exe`（NSIS）、`.msi`：x64 / x86 / arm64
+              - **便携 ZIP**：x64 / x86 / arm64（含 `portable.flag`，数据在解压目录）
               - `.msix`：x64 / x86 / arm64，**自签名**（每次构建生成新的开发证书，随包附 `.cer`；
                 安装前需先信任证书）。商店提交用的包不在这里——见下方说明
               - 联机内核（easytier，无 Npcap 版）按架构单独构建并随包；x86 / arm64 若交叉构建失败，

@@ -19,6 +19,8 @@ use uuid::Uuid;
 mod migration;
 
 const STATE_FILE: &str = "storage-state.json";
+/// 便携版数据目录：与 portable.flag 一起放在 exe 旁，删目录即彻底清除。
+const PORTABLE_DATA_DIR: &str = "HCMCL";
 const SERVICE: &str = "HungerCat.HCMCL.Tauri.Storage.v1";
 const MAX_JSON: u64 = 8 * 1024 * 1024;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -146,11 +148,13 @@ impl Storage {
     /// 使用 Tauri 2 路径解析器。移动端 Documents 不可用时退到应用私有数据目录。
     pub fn from_app<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<Self> {
         use tauri::Manager;
-        let root = app.path().app_data_dir().map_err(|_| "无法取得应用数据目录".to_string())?;
+        let fallback = app.path().app_data_dir().map_err(|_| "无法取得应用数据目录".to_string())?;
+        // 真正绿色便携：exe 旁有 portable.flag 且数据目录可写时，设置与账号也放解压目录。
+        let root = portable_data_root().unwrap_or_else(|| fallback.clone());
         #[cfg(target_os = "android")]
         let game_parent = root.clone();
         #[cfg(not(target_os = "android"))]
-        let game_parent = app.path().document_dir().unwrap_or_else(|_| root.clone());
+        let game_parent = app.path().document_dir().unwrap_or_else(|_| fallback.clone());
         Self::open_with_default_game_dir(root, game_parent.join("HungerCatMC"))
     }
 
@@ -160,10 +164,11 @@ impl Storage {
         let root = fs::canonicalize(&root).map_err(|_| "无法解析应用数据目录".to_string())?;
         let executable = std::env::current_exe().map_err(|_| "无法取得程序路径".to_string())?;
         let executable_dir = executable.parent().ok_or("程序路径无父目录")?.to_path_buf();
-        // Tauri 没有 Electron portable 环境变量。采用实际程序旁的显式标记，不能由 settings 伪造。
-        let marker = executable_dir.join("portable.flag");
+        // Tauri 没有 Electron portable 环境变量。采用实际程序旁的显式标记，不能由 settings 伪造；
+        // 只有数据根确实落在 exe 旁的 HCMCL/（标记存在且目录可写）才算便携，回退 AppData 时按非便携处理。
         let portable = cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos"))
-            && fs::symlink_metadata(marker).map(|m| m.is_file() && !m.file_type().is_symlink()).unwrap_or(false);
+            && portable_marker(&executable_dir)
+            && fs::canonicalize(executable_dir.join(PORTABLE_DATA_DIR)).ok().as_deref() == Some(root.as_path());
         let context = Context {
             root, executable_dir, default_game_dir: absolute_path(&default_game_dir)?, portable,
         };
@@ -177,10 +182,17 @@ impl Storage {
                 let data = decode_state(value, &context)?;
                 #[cfg(all(not(test), any(target_os = "windows", target_os = "linux", target_os = "macos")))]
                 {
-                    let (data, recovered) = migration::recover_data(&context, data);
-                    needs_persist = recovered;
-                    migration_completed = recovered;
-                    data
+                    // 便携版是独立数据根：不把 %APPDATA% 的旧数据灌进解压目录。
+                    if context.portable {
+                        needs_persist = false;
+                        migration_completed = false;
+                        data
+                    } else {
+                        let (data, recovered) = migration::recover_data(&context, data);
+                        needs_persist = recovered;
+                        migration_completed = recovered;
+                        data
+                    }
                 }
                 #[cfg(any(test, target_os = "android"))]
                 {
@@ -194,9 +206,17 @@ impl Storage {
                 // 测试构建不触发真实迁移，迁移函数由夹具直接覆盖。
                 #[cfg(all(not(test), any(target_os = "windows", target_os = "linux", target_os = "macos")))]
                 {
-                    let (data, migrated) = migration::initial_data(&context);
-                    migration_completed = migrated;
-                    data
+                    if context.portable {
+                        migration_completed = false;
+                        Data {
+                            settings: defaults(&context), accounts: Vec::new(), selected: None,
+                            references: BTreeMap::new(), committed_secrets: BTreeMap::new(), api_secrets: BTreeMap::new(), devmode_revision: 0,
+                        }
+                    } else {
+                        let (data, migrated) = migration::initial_data(&context);
+                        migration_completed = migrated;
+                        data
+                    }
                 }
                 #[cfg(any(test, target_os = "android"))]
                 { Data {
@@ -1379,6 +1399,25 @@ fn create_private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 便携标记必须是 exe 旁的普通文件；目录或符号链接一律不认。
+fn portable_marker(executable_dir: &Path) -> bool {
+    fs::symlink_metadata(executable_dir.join("portable.flag"))
+        .map(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// 有标记且数据目录可建立时返回 exe 旁的数据根；不可写（如装在 Program Files）返回 None，
+/// 调用方回退 AppData，此时 open_with_default_game_dir 会按非便携处理。
+fn portable_data_root() -> Option<PathBuf> {
+    if !cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos")) { return None; }
+    let executable = std::env::current_exe().ok()?;
+    let directory = executable.parent()?;
+    if !portable_marker(directory) { return None; }
+    let root = directory.join(PORTABLE_DATA_DIR);
+    create_private_dir(&root).ok()?;
+    Some(root)
+}
+
 fn absolute_path(path: &Path) -> Result<PathBuf> {
     let path = if path.is_absolute() { path.to_path_buf() } else {
         std::env::current_dir().map_err(|_| "无法取得当前目录".to_string())?.join(path)
@@ -1721,6 +1760,25 @@ mod tests {
         assert_eq!(call(&storage, "settings:get", &[])["selectedVersionDirId"], "");
         assert_eq!(fs::read(game.join("saves").join("keep.txt")).unwrap(), b"world");
         assert_eq!(call(&storage, "versionDirs:select", &[json!("missing")]), "default");
+    }
+
+    #[test]
+    fn portable_marker_requires_regular_file_beside_executable() {
+        let fixture = Fixture::new();
+        let dir = fixture.root.as_path();
+        assert!(!portable_marker(dir));
+        fs::write(dir.join("portable.flag"), b"").unwrap();
+        assert!(portable_marker(dir));
+        fs::remove_file(dir.join("portable.flag")).unwrap();
+        fs::create_dir(dir.join("portable.flag")).unwrap();
+        assert!(!portable_marker(dir));
+        fs::remove_dir(dir.join("portable.flag")).unwrap();
+        #[cfg(unix)] {
+            use std::os::unix::fs::symlink;
+            fs::write(dir.join("target.flag"), b"").unwrap();
+            symlink(dir.join("target.flag"), dir.join("portable.flag")).unwrap();
+            assert!(!portable_marker(dir));
+        }
     }
 
     #[test]

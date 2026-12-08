@@ -82,6 +82,8 @@
   "acc.importFileHint": "來源檔案：{file}",
   "acc.importRegistryHint": "唯讀存取本機 Windows 目前使用者的 PCL2 登錄設定，不修改來源資料；也可在下方選擇匯出的 .reg 檔案。",
   "acc.importRegistry": "讀取本機 PCL2",
+  "acc.importOfficialAutoHint": "唯讀讀取官方啟動器最近一次登入的帳號；權杖缺少或過期時會要求重新登入。",
+  "acc.importOfficialAuto": "讀取官方啟動器帳號",
   "acc.importChooseFile": "選擇來源檔案",
   "acc.importReading": "讀取中…",
   "acc.importWaiting": "請選擇檔案或等候讀取完成",

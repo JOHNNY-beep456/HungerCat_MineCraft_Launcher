@@ -3,6 +3,11 @@ node_modules
 /.local/
 out
 dist
+# 便携 ZIP 与 MSIX 等本地打包输出。
+dist-portable
+dist-msix
+dist-msix-store
+dist-store
 release
 releases
 *.log
@@ -63,3 +68,5 @@ scripts/_*.out.txt
 
 # 工具侧工程配置（与 .vscode / .idea 同类，不入库）。
 .codebuddy/
+# 内部文档
+*.pdf

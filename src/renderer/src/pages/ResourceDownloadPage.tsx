@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import type { ModEntry, ModrinthProject, ModrinthProjectDetail, ModrinthType, ModrinthVersion, SourceFilter, VersionDirInstance, VersionManifest } from '@shared/types'
+import type { ModEntry, ModpackOrigin, ModrinthProject, ModrinthProjectDetail, ModrinthType, ModrinthVersion, SourceFilter, VersionDirInstance, VersionManifest } from '@shared/types'
 import { useRuntimeActions } from '../runtime'
 import { Button, Icon, LoadingState, Markdown, Segmented, Select, Spinner } from '../components/ui'
 import { VersionsPage } from './VersionsPage'
@@ -125,7 +125,7 @@ function Browser({ type }: { type: BrowseTab }): JSX.Element {
 
   const [manifest, setManifest] = useState<VersionManifest | null>(null)
   const [installed, setInstalled] = useState<VersionDirInstance[]>([])
-  const [mcVersion, setMcVersion] = useState('')
+  const [mcVersion, setMcVersion] = useState('all')
   const [loader, setLoader] = useState('all')
   const [category, setCategory] = useState('all')
   const [query, setQuery] = useState('')
@@ -154,7 +154,7 @@ function Browser({ type }: { type: BrowseTab }): JSX.Element {
     void Promise.all([window.api.versions.list(), window.api.installed.listAll()]).then(([m, i]) => {
       setManifest(m)
       setInstalled(i)
-      setMcVersion(m.latest.release || m.versions[0]?.id || '')
+      // 版本筛选默认「全部」，不在这里锁定到最新正式版。
     }).catch(() => { /* 拉取清单/已装失败时保持上次状态 */ })
   }, [])
 
@@ -172,7 +172,7 @@ function Browser({ type }: { type: BrowseTab }): JSX.Element {
     setMessage(null)
     try {
       const cat = type === 'mod' ? category : undefined
-      const r = await window.api.mods.search(q, modrinthType, cat, mcVersion || undefined, loader, 0, source)
+      const r = await window.api.mods.search(q, modrinthType, cat, mcVersion === 'all' ? undefined : mcVersion, loader, 0, source)
       if (seq !== requestSeq.current) return
       setResults(r.hits)
       setTotalHits(r.totalHits)
@@ -191,7 +191,7 @@ function Browser({ type }: { type: BrowseTab }): JSX.Element {
     setLoadingMore(true)
     try {
       const cat = type === 'mod' ? category : undefined
-      const r = await window.api.mods.search(query, modrinthType, cat, mcVersion || undefined, loader, results.length, source)
+      const r = await window.api.mods.search(query, modrinthType, cat, mcVersion === 'all' ? undefined : mcVersion, loader, results.length, source)
       if (seq !== requestSeq.current) return
       setTotalHits(r.totalHits)
       setResults((prev) => {
@@ -235,7 +235,7 @@ function Browser({ type }: { type: BrowseTab }): JSX.Element {
           project={detail}
           type={modrinthType}
           installed={installed}
-          filterMcVersion={mcVersion}
+          filterMcVersion={mcVersion === 'all' ? '' : mcVersion}
           filterLoader={loader}
           onBack={() => setDetail(null)}
         />
@@ -261,7 +261,13 @@ function Browser({ type }: { type: BrowseTab }): JSX.Element {
 
         <FilterSelect label={t('res.filter.source')} value={source} onChange={(v) => setSource(v as SourceFilter)} options={['all', 'modrinth', 'curseforge']} render={(s) => t(`res.source.${s}`)} />
 
-        <FilterSelect label={t('res.filter.version')} value={mcVersion} onChange={setMcVersion} options={(manifest?.versions ?? []).filter((v) => v.type === 'release').slice(0, 60).map((v) => v.id)} />
+        <FilterSelect
+          label={t('res.filter.version')}
+          value={mcVersion}
+          onChange={setMcVersion}
+          options={['all', ...(manifest?.versions ?? []).filter((v) => v.type === 'release').slice(0, 60).map((v) => v.id)]}
+          render={(v) => (v === 'all' ? t('res.filter.all') : v)}
+        />
         {loaders.length > 0 && (
           <FilterSelect
             label={t('res.filter.loader')}
@@ -396,6 +402,35 @@ function ProjectDetail({
   const [notice, setNotice] = useState<string | null>(null)
   // 「完整介绍」弹窗开关
   const [introOpen, setIntroOpen] = useState(false)
+  // 已安装实例的整合包来源：更新校验只在来源的项目/版本匹配时生效。
+  const [origins, setOrigins] = useState<Record<string, ModpackOrigin>>({})
+  const originKeys = installed.map(insKey).join('\n')
+  useEffect(() => {
+    if (!isModpack || !originKeys) {
+      setOrigins({})
+      return
+    }
+    let cancelled = false
+    void Promise.all(
+      originKeys.split('\n').map(async (key) => {
+        const [dirId, id] = key.split('|')
+        const origin = await window.api.modpack.source(id, dirId).catch(() => null)
+        return [key, origin] as const
+      })
+    ).then((pairs) => {
+      if (cancelled) return
+      const next: Record<string, ModpackOrigin> = {}
+      for (const [key, origin] of pairs) if (origin) next[key] = origin
+      setOrigins(next)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [isModpack, originKeys])
+  const dirLabel = (dirId: string): string => {
+    const d = allVersionDirs(settings).find((x) => x.id === dirId)
+    return d ? versionDirLabel(d) : dirId
+  }
 
   // 光影（及部分模组）声明的加载器 iris / optifine 是运行时模组，需要知道各实例装了哪些模组才能判断可用性
   const needsRuntimeCheck = useMemo(
@@ -422,7 +457,21 @@ function ProjectDetail({
     }
   }, [needsRuntimeCheck, installedKeys])
 
-  const installModpack = async (v: ModrinthVersion): Promise<void> => {
+  const installedPacks = useMemo(() => {
+    if (!isModpack) return []
+    const source = project.source ?? 'modrinth'
+    return installed.flatMap((ins) => {
+      const origin = origins[insKey(ins)]
+      if (!origin || origin.source !== source || origin.slug !== project.slug) return []
+      // 版本列表已按发布时间倒序，取第一个兼容该实例 MC/加载器的版本即为最新可更新版本。
+      const latest = versions.find(
+        (v) => v.game_versions.includes(ins.mcVersion) && (!ins.loader || v.loaders.includes(ins.loader))
+      )
+      return [{ ins, origin, latest }]
+    })
+  }, [isModpack, installed, origins, project.source, project.slug, versions])
+
+  const installModpack = async (v: ModrinthVersion, update?: { dirId?: string; baseName?: string }): Promise<void> => {
     const file = v.files.find((f) => f.primary) ?? v.files[0]
     if (!file) return
     setModpackBusy(true)
@@ -430,8 +479,15 @@ function ProjectDetail({
     try {
       const temp = await window.api.modpack.download(file.url, file.filename)
       const probe = await window.api.modpack.probe(temp)
-      // 交给 Shell 层的全局弹窗：这一步之后即使用户已经切到别的页面，确认框也会照常出现。
-      beginModpackImport(temp, probe)
+      // 记录来源后，「资源下载」才能对已装实例做版本校验与更新；dirId/baseName 只用于预填。
+      beginModpackImport(temp, probe, {
+        source: (project.source ?? 'modrinth') as ModpackOrigin['source'],
+        slug: project.slug,
+        versionId: v.id,
+        versionNumber: v.version_number,
+        dirId: update?.dirId,
+        baseName: update?.baseName
+      })
     } catch (err) {
       setNotice(t('res.installFailed', { msg: err instanceof Error ? err.message : String(err) }))
     } finally {
@@ -479,6 +535,37 @@ function ProjectDetail({
           </button>
         </div>
       </div>
+
+      {/* 已安装实例与更新：仅对来源匹配（同来源 + 同项目）的实例做版本校验 */}
+      {installedPacks.length > 0 && (
+        <div className="glass rounded-[20px] p-4">
+          <div className="caption mb-2">{t('res.modpack.installedTitle')}</div>
+          <div className="space-y-2">
+            {installedPacks.map(({ ins, origin, latest }) => {
+              const canUpdate = !!latest && latest.id !== origin.versionId
+              const blocked = latest?.downloadable === false
+              return (
+                <div key={insKey(ins)} className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <span className="truncate font-medium">{ins.id}</span>
+                  <span className="chip">{dirLabel(ins.dirId)}</span>
+                  <span className="caption">{t('res.modpack.installedVersion', { version: origin.versionNumber })}</span>
+                  {canUpdate && latest && (
+                    <Button
+                      className="ml-auto"
+                      disabled={modpackBusy || blocked}
+                      onClick={() => void installModpack(latest, { dirId: ins.dirId, baseName: ins.id })}
+                    >
+                      {blocked
+                        ? t('res.modpack.externalOnly')
+                        : t('res.modpack.updateTo', { version: latest.version_number })}
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* MC 版本分栏：与全局分栏控制同一实现（横向滚动、隐藏滚动条、文字居中） */}
       <Segmented

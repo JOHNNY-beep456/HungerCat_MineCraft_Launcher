@@ -19,6 +19,12 @@ fn matches_mc(version: &str, mc: &str, kind: &str) -> bool {
     if kind=="neoforge" { let p=mc.split('.').collect::<Vec<_>>(); if p.len()>=2&&p[0]=="1" { let prefix=if p.len()>=3 { format!("{}.{}.",p[1],p[2]) } else { format!("{}.0.",p[1]) }; return version.starts_with(&prefix); } }
     false
 }
+/// 整合包清单里的 Forge 只写裸版本号（Modrinth `forge: "47.2.0"`、CurseForge `forge-47.2.0`），
+/// 而 Maven 坐标是 `1.20.1-47.2.0`。仅对纯数字点分版本补前缀，其它（latest、带横线的其它 MC 绑定）保持原样交给校验拒绝。
+fn maven_forge_version(version: &str, mc: &str, kind: &str) -> String {
+    let numeric = version.split('.').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+    if kind=="forge" && numeric && !version.contains('-') { format!("{mc}-{version}") } else { version.to_owned() }
+}
 fn natural_cmp(a: &str, b: &str) -> Ordering {
     let parts=|s:&str| -> Vec<String> { let mut out=Vec::new();let mut current=String::new();let mut digit=None;for c in s.chars(){let d=c.is_ascii_digit();if digit.is_some_and(|old|old!=d){out.push(std::mem::take(&mut current));}digit=Some(d);current.push(c);}out.push(current);out };
     let aa=parts(a);let bb=parts(b);for i in 0..aa.len().max(bb.len()){let a=aa.get(i).map(String::as_str).unwrap_or("");let b=bb.get(i).map(String::as_str).unwrap_or("");let order=if a.bytes().all(|c|c.is_ascii_digit())&&b.bytes().all(|c|c.is_ascii_digit())&&!a.is_empty()&&!b.is_empty(){let a=a.trim_start_matches('0');let b=b.trim_start_matches('0');a.len().cmp(&b.len()).then_with(||a.cmp(b))}else{a.cmp(b)};if order!=Ordering::Equal{return order;}}Ordering::Equal
@@ -34,7 +40,7 @@ fn parse_versions(xml: &str, kind: &str, mc: &str) -> Result<Vec<String>> {
 #[derive(Clone)] struct Request { kind:String,mc:String,version:String,target:Option<String>,wait:Option<String>,in_place:bool }
 fn parse_request(channel: &str, args: &[Value]) -> Result<Request> {
     let in_place=channel=="loaders:installInPlace";let max=if in_place{5}else{6};let min=if in_place{4}else{3};if args.len()<min||args.len()>max{return Err("Forge 安装参数数量不符".into());}
-    let kind=forge_kind(&string_arg(args,0,"加载器类型",true)?)?.to_string();let mc=string_arg(args,1,"Minecraft 版本",true)?;let version=string_arg(args,2,"加载器版本",true)?;let target=string_arg(args,3,"实例名称",in_place)?;let wait=if in_place{String::new()}else{string_arg(args,4,"等待原版版本",false)?};let _=string_arg(args,if in_place{4}else{5},"版本目录",false)?;
+    let kind=forge_kind(&string_arg(args,0,"加载器类型",true)?)?.to_string();let mc=string_arg(args,1,"Minecraft 版本",true)?;let version=maven_forge_version(&string_arg(args,2,"加载器版本",true)?,&mc,&kind);let target=string_arg(args,3,"实例名称",in_place)?;let wait=if in_place{String::new()}else{string_arg(args,4,"等待原版版本",false)?};let _=string_arg(args,if in_place{4}else{5},"版本目录",false)?;
     for v in [&mc,&version,&target,&wait].into_iter().filter(|v|!v.is_empty()){downloads::identifier(v)?;}if kind=="neoforge"&&mc=="1.20.1"{return Err("NeoForge 1.20.1 的旧 net.neoforged:forge 安装协议尚未适配".into());}if !matches_mc(&version,&mc,&kind){return Err("Forge/NeoForge 版本号与 Minecraft 版本不匹配".into());}if !wait.is_empty()&&wait!=mc{return Err("等待的原版版本必须与安装 Minecraft 版本一致".into());}
     Ok(Request{kind,mc,version,target:(!target.is_empty()).then_some(target),wait:(!wait.is_empty()).then_some(wait),in_place})
 }
@@ -195,6 +201,17 @@ pub async fn call(app:&tauri::AppHandle,channel:&str,args:&[Value],settings:&Val
     use super::*;use std::io::Write;
     struct Temp(PathBuf);impl Temp{fn new()->Self{let p=std::env::temp_dir().join(format!("hcmcl-forge-test-{}",uuid::Uuid::new_v4()));fs::create_dir_all(&p).unwrap();Self(fs::canonicalize(p).unwrap())}}impl Drop for Temp{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
     fn request()->Request{Request{kind:"forge".into(),mc:"1.20.1".into(),version:"1.20.1-47.2.0".into(),target:None,wait:None,in_place:false}}
+    // Modrinth / CurseForge 的 Forge 整合包只声明裸版本号（如 47.2.0），Maven 坐标是 1.20.1-47.2.0。
+    #[test]
+    fn bare_forge_version_from_modpack_is_bound_to_minecraft() {
+        let bare=parse_request("forge:install",&[json!("forge"),json!("1.20.1"),json!("47.2.0")]).unwrap();
+        assert_eq!(bare.version,"1.20.1-47.2.0");
+        let full=parse_request("forge:install",&[json!("forge"),json!("1.20.1"),json!("1.20.1-47.2.0")]).unwrap();
+        assert_eq!(full.version,"1.20.1-47.2.0");
+        assert!(parse_request("forge:install",&[json!("forge"),json!("1.20.1"),json!("1.19.4-45.0.0")]).is_err());
+        assert!(parse_request("forge:install",&[json!("forge"),json!("1.20.1"),json!("latest")]).is_err());
+        assert_eq!(parse_request("forge:install",&[json!("neoforge"),json!("1.21.1"),json!("21.1.190")]).unwrap().version,"21.1.190");
+    }
     fn profile()->Value{json!({"id":"1.20.1-forge-47.2.0","inheritsFrom":"1.20.1","mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher","libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.2.0:universal"}],"arguments":{"game":["--launchTarget","forgeclient"]}})}
     #[tokio::test]
     async fn staged_forge_publication_preserves_instance_identity_and_backup() {

@@ -40,7 +40,8 @@ export function ModpackImportDialog(): JSX.Element {
     if (!modpackPending) return
     setError('')
     setDone('')
-    setDirId('')
+    // 更新安装时沿用原实例所在目录；默认名追加新版本号，避免覆盖旧实例。
+    setDirId(modpackPending.origin?.dirId ?? '')
     setName(modpackPending.probe.name)
     let alive = true
     void window.api.installed
@@ -49,7 +50,9 @@ export function ModpackImportDialog(): JSX.Element {
         (list) => {
           if (!alive) return
           setInstalled(list)
-          setName(uniqueInstanceName(modpackPending.probe.name, modpackPending.probe.mcVersion, list))
+          const origin = modpackPending.origin
+          const base = origin ? `${origin.baseName ?? modpackPending.probe.name} (${origin.versionNumber})` : modpackPending.probe.name
+          setName(uniqueInstanceName(base, modpackPending.probe.mcVersion, list))
         },
         () => {
           /* 拉不到已安装列表：沿用整合包自带的名字，重名交给主进程判定 */
@@ -68,7 +71,12 @@ export function ModpackImportDialog(): JSX.Element {
     setBusy(true)
     setError('')
     try {
-      await window.api.modpack.import(modpackPending.temp, name.trim(), targetDirId)
+      // 只传白名单四字段，目录与建议名只属于本次交互，不落盘。
+      const origin = modpackPending.origin
+      const pack = origin
+        ? { source: origin.source, slug: origin.slug, versionId: origin.versionId, versionNumber: origin.versionNumber }
+        : undefined
+      await window.api.modpack.import(modpackPending.temp, name.trim(), targetDirId, pack)
       setDone(name.trim())
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

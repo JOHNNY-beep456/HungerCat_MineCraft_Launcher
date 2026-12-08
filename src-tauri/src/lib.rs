@@ -196,6 +196,8 @@ fn operation_game_dir(channel: &str, args: &[Value], settings: &Value) -> Result
         "download:install" => Some(1),
         "versions:createVanilla" | "modpack:import" => Some(2),
         "modpack:importFromUrl" => Some(3),
+        // 来源查询的第二参数是版本目录标识（可空），需要按目录定位实例。
+        "modpack:source" => Some(1),
         "loaders:install" | "loaders:installInPlace" => Some(4),
         "forge:install" | "mods:install" => Some(5),
         // 其他启动器导入：官方启动器可选目录标识在首位；Modrinth 导入在实例 ID 数组之后。

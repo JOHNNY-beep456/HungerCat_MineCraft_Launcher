@@ -82,7 +82,7 @@ impl Planner {
 fn required(parent:&Directory,name:&str)->Result<Directory>{parent.directory(parent.child(name)?.ok_or("本地实例目录不存在")?)}
 fn local_json(directory:&Directory,name:&str,budget:&mut u64,cancel:&Cancel)->Result<(Value,Source)>{cancel.check()?;let source=directory.source(name)?;if source.len()>JSON_CAP{return Err("本地版本 JSON 超过 4 MiB".into());}*budget=budget.checked_sub(source.len()).ok_or("本地继承 JSON 总量超过 16 MiB")?;let mut opened=source.open()?;let mut bytes=Vec::new();let mut chunk=[0u8;65536];loop{cancel.check()?;let n=opened.file.read(&mut chunk).map_err(|_|"读取本地版本 JSON 失败")?;if n==0{break;}if bytes.len()+n>JSON_CAP as usize{return Err("本地版本 JSON 读取超过预算".into());}bytes.extend_from_slice(&chunk[..n]);}opened.verify()?;if bytes.len() as u64!=source.len(){return Err("本地版本 JSON 大小已改变".into());}let value:Value=serde_json::from_slice(&bytes).map_err(|_|"本地版本 JSON 无效")?;if !value.is_object(){return Err("本地版本 JSON 必须为对象".into());}Ok((value,source))}
 fn text(value:&Value,key:&str)->Result<Option<String>>{match value.get(key){None|Some(Value::Null)=>Ok(None),Some(Value::String(v)) if !v.is_empty()&&v.len()<=240&&!v.chars().any(char::is_control)=>Ok(Some(v.clone())),_=>Err(format!("本地版本字段 {key} 无效"))}}
-fn metadata(versions:&Directory,id:&str,cancel:&Cancel)->Result<(String,Option<&'static str>,Vec<Source>)>{
+fn metadata(versions:&Directory,id:&str,cancel:&Cancel)->Result<(String,Option<(&'static str,String)>,Vec<Source>)>{
     let mut current=id.to_owned();let mut visited=BTreeSet::new();let mut json_budget=JSON_TOTAL;let mut sources=Vec::new();let mut libraries=Vec::new();let mut mc=None;
     for depth in 0..32{cancel.check()?;leaf(&current)?;if !visited.insert(current.clone()){return Err("本地版本继承循环".into());}let dir=required(versions,&current)?;let (profile,source)=local_json(&dir,&format!("{current}.json"),&mut json_budget,cancel)?;sources.push(source);
         if let Some(libs)=profile.get("libraries"){let libs=libs.as_array().ok_or("本地版本 libraries 必须为数组")?;if libraries.len()+libs.len()>ENTRY_CAP{return Err("本地版本依赖条目过多".into());}for lib in libs{if let Some(name)=lib.get("name").and_then(Value::as_str){if name.len()>8192{return Err("本地版本依赖名称过长".into());}libraries.push(name.to_owned());}}}
@@ -102,14 +102,26 @@ fn metadata(versions:&Directory,id:&str,cancel:&Cancel)->Result<(String,Option<&
         }
     }
     let mc=mc.ok_or("无法从本地配置确定 Minecraft 版本")?;leaf(&mc)?;
-    let loader=[("net.neoforged","neoforge"),("net.minecraftforge","forge"),("net.fabricmc","fabric"),("org.quiltmc","quilt")].into_iter().find_map(|(prefix,kind)|libraries.iter().any(|name|name.to_ascii_lowercase().contains(prefix)).then_some(kind));
+    // 只按坐标的 group:artifact 判定加载器并取该坐标自身的版本号，避免把同组的
+    // bootstraplauncher / securejarhandler 之类依赖误当加载器。NeoForge 1.20.1 的旧坐标
+    // 是 net.neoforged:forge，与新版 net.neoforged:neoforge 同等对待。
+    let loader=libraries.iter().find_map(|name|{
+        let mut parts=name.split(':');let group=parts.next()?.to_ascii_lowercase();let artifact=parts.next()?.to_ascii_lowercase();let version=parts.next().filter(|v|!v.is_empty())?.to_owned();
+        match (group.as_str(),artifact.as_str()){
+            ("net.neoforged","neoforge")|("net.neoforged","forge")=>Some(("neoforge",version)),
+            ("net.minecraftforge","forge")=>Some(("forge",version)),
+            ("net.fabricmc","fabric-loader")=>Some(("fabric",version)),
+            ("org.quiltmc","quilt-loader")=>Some(("quilt",version)),
+            _=>None,
+        }
+    });
     Ok((mc,loader,sources))
 }
-fn manifest(id:&str,options:&Options,mc:&str,loader:Option<&str>)->Result<(String,Vec<u8>)>{let (name,value)=if options.format=="modrinth"{let mut deps=json!({"minecraft":mc});if let Some(loader)=loader{deps[match loader{"fabric"=>"fabric-loader","quilt"=>"quilt-loader",other=>other}]=json!("*");}("modrinth.index.json",json!({"formatVersion":1,"game":"minecraft","versionId":mc,"name":id,"summary":"","files":[],"dependencies":deps}))}else{let mut value=json!({"name":id,"version":"1.0.0","game_version":mc,"mod_loader":loader.unwrap_or("vanilla"),"mod_loader_version":"*","description":""});if options.format=="native"{value["format"]=json!("hunger-cat");}(if options.format=="native"{"launcher.packmeta"}else{"mcbbs.packmeta"},value)};Ok((name.into(),serde_json::to_vec_pretty(&value).map_err(|_|"整合包元数据序列化失败")?))}
+fn manifest(id:&str,options:&Options,mc:&str,loader:Option<(&str,&str)>)->Result<(String,Vec<u8>)>{let (name,value)=if options.format=="modrinth"{let mut deps=json!({"minecraft":mc});if let Some((loader,version))=loader{deps[match loader{"fabric"=>"fabric-loader","quilt"=>"quilt-loader",other=>other}]=json!(version);}("modrinth.index.json",json!({"formatVersion":1,"game":"minecraft","versionId":mc,"name":id,"summary":"","files":[],"dependencies":deps}))}else{let mut value=json!({"name":id,"version":"1.0.0","game_version":mc,"mod_loader":loader.map(|(kind,_)|kind).unwrap_or("vanilla"),"mod_loader_version":loader.map(|(_,version)|version).unwrap_or("*"),"description":""});if options.format=="native"{value["format"]=json!("hunger-cat");}(if options.format=="native"{"launcher.packmeta"}else{"mcbbs.packmeta"},value)};Ok((name.into(),serde_json::to_vec_pretty(&value).map_err(|_|"整合包元数据序列化失败")?))}
 fn plan(root_path:&Path,id:&str,settings:&Value,options:&Options,cancel:&Cancel)->Result<Plan>{
     leaf(id)?;cancel.check()?;let root=Directory::open(root_path)?;let versions=required(&root,"versions")?;let version=required(&versions,id)?;
     let isolation=super::isolation::read(root_path,id,settings)?;
-    let run=if isolation.isolated{&version}else{&root};let (mc,loader,metadata)=metadata(&versions,id,cancel)?;let (manifest_name,manifest)=manifest(id,options,&mc,loader)?;let mut p=Planner::new();
+    let run=if isolation.isolated{&version}else{&root};let (mc,loader,metadata)=metadata(&versions,id,cancel)?;let (manifest_name,manifest)=manifest(id,options,&mc,loader.as_ref().map(|(kind,version)|(*kind,version.as_str())))?;let mut p=Planner::new();
     if let Some(node)=run.child("mods")?{let mods=run.directory(node)?;for name in p.names(&mods,cancel)?{let node=mods.child(&name)?.ok_or("模组内容已改变")?;if node.meta.is_file()&&(!name.ends_with(".disabled")||options.disabled){drop(node);p.file(&mods,&name,format!("overrides/mods/{name}"),cancel)?;}}}else{p.absent.push((run.mark(),"mods".into()));}
     if options.game{p.optional(run,"options.txt",false,cancel)?;}if options.configs{p.optional(run,"config",true,cancel)?;}if options.servers{p.optional(run,"servers.dat",false,cancel)?;}p.optional(run,"shaderpacks",true,cancel)?;
     p.selected(run,"saves",&options.worlds,cancel)?;p.selected(run,"resourcepacks",&options.packs,cancel)?;if options.jei{p.optional(run,"jei",true,cancel)?;}p.selected(run,"tacz",&options.guns,cancel)?;p.selected(run,"schematics",&options.schematics,cancel)?;
@@ -185,8 +197,43 @@ pub(super) async fn start(app:&AppHandle,root:&Path,id:&str,options:Options,sett
     #[test]fn complete_three_format_zip_contains_all_selected_content_and_preserves_source(){
         let f=Fixture::new();f.base();for (name,data) in [("mods/active.jar",b"active".as_slice()),("mods/off.jar.disabled",b"disabled".as_slice()),("mods/sub/ignored.jar",b"skip".as_slice()),("shaderpacks/shader.zip",b"shader".as_slice()),("options.txt",b"settings".as_slice()),("config/sub/test.toml",b"config".as_slice()),("servers.dat",b"servers".as_slice()),("saves/世界/level.dat",b"world".as_slice()),("saves/世界/region/a.mca",b"region".as_slice()),("resourcepacks/Folder/pack.mcmeta",b"{}".as_slice()),("resourcepacks/Pack.ZIP",b"pack".as_slice()),("jei/bookmarks.ini",b"jei".as_slice()),("tacz/Guns.zip",b"guns".as_slice()),("schematics/House.schem",b"schematic".as_slice()),("accounts.dat",b"private-not-exported".as_slice())]{f.file(name,data);}
         let before=fs::metadata(f.0.join("mods/active.jar")).unwrap();
-        for format in ["modrinth","mcbbs","native"]{let cancel=Cancel::default();let p=plan(&f.0,"中文实例",&json!({}),&Options::parse(&options(format)).unwrap(),&cancel).unwrap();let bytes=write_archive(Cursor::new(Vec::new()),&p,&cancel,&reporter()).unwrap().into_inner();let mut zip=ZipArchive::new(Cursor::new(bytes)).unwrap();let mut names=Vec::new();for i in 0..zip.len(){names.push(zip.by_index(i).unwrap().name().to_owned());}assert_eq!(names.len(),14);for name in ["overrides/mods/active.jar","overrides/mods/off.jar.disabled","overrides/shaderpacks/shader.zip","overrides/config/sub/test.toml","overrides/options.txt","overrides/servers.dat","overrides/saves/世界/level.dat","overrides/saves/世界/region/a.mca","overrides/resourcepacks/Folder/pack.mcmeta","overrides/resourcepacks/Pack.ZIP","overrides/jei/bookmarks.ini","overrides/tacz/Guns.zip","overrides/schematics/House.schem"]{assert!(names.contains(&name.to_owned()),"{name}");}assert!(!names.iter().any(|name|name.contains("accounts")||name.contains("ignored")));let mut data=String::new();zip.by_name(&p.manifest_name).unwrap().read_to_string(&mut data).unwrap();let manifest:Value=serde_json::from_str(&data).unwrap();if format=="modrinth"{assert_eq!(manifest["dependencies"],json!({"minecraft":"1.21.1","fabric-loader":"*"}));assert_eq!(manifest["files"],json!([]));}else{assert_eq!(manifest["game_version"],"1.21.1");assert_eq!(manifest["mod_loader"],"fabric");if format=="native"{assert_eq!(manifest["format"],"hunger-cat");}}p.verify(&cancel).unwrap();}
+        for format in ["modrinth","mcbbs","native"]{let cancel=Cancel::default();let p=plan(&f.0,"中文实例",&json!({}),&Options::parse(&options(format)).unwrap(),&cancel).unwrap();let bytes=write_archive(Cursor::new(Vec::new()),&p,&cancel,&reporter()).unwrap().into_inner();let mut zip=ZipArchive::new(Cursor::new(bytes)).unwrap();let mut names=Vec::new();for i in 0..zip.len(){names.push(zip.by_index(i).unwrap().name().to_owned());}assert_eq!(names.len(),14);for name in ["overrides/mods/active.jar","overrides/mods/off.jar.disabled","overrides/shaderpacks/shader.zip","overrides/config/sub/test.toml","overrides/options.txt","overrides/servers.dat","overrides/saves/世界/level.dat","overrides/saves/世界/region/a.mca","overrides/resourcepacks/Folder/pack.mcmeta","overrides/resourcepacks/Pack.ZIP","overrides/jei/bookmarks.ini","overrides/tacz/Guns.zip","overrides/schematics/House.schem"]{assert!(names.contains(&name.to_owned()),"{name}");}assert!(!names.iter().any(|name|name.contains("accounts")||name.contains("ignored")));let mut data=String::new();zip.by_name(&p.manifest_name).unwrap().read_to_string(&mut data).unwrap();let manifest:Value=serde_json::from_str(&data).unwrap();if format=="modrinth"{assert_eq!(manifest["dependencies"],json!({"minecraft":"1.21.1","fabric-loader":"0.16.9"}));assert_eq!(manifest["files"],json!([]));}else{assert_eq!(manifest["game_version"],"1.21.1");assert_eq!(manifest["mod_loader"],"fabric");assert_eq!(manifest["mod_loader_version"],"0.16.9");if format=="native"{assert_eq!(manifest["format"],"hunger-cat");}}p.verify(&cancel).unwrap();}
         let after=fs::metadata(f.0.join("mods/active.jar")).unwrap();assert_eq!(before.len(),after.len());assert_eq!(before.modified().unwrap(),after.modified().unwrap());assert!(!f.0.join("modpacks").exists());
+    }
+    #[test]
+    fn exported_manifests_keep_exact_loader_version_for_reinstallation() {
+        let f = Fixture::new();
+        let cases = [
+            ("fabric", "net.fabricmc", "fabric-loader", "0.16.9"),
+            ("quilt", "org.quiltmc", "quilt-loader", "0.26.4"),
+            ("forge", "net.minecraftforge", "forge", "1.20.1-47.2.0"),
+            ("neoforge", "net.neoforged", "neoforge", "21.1.190"),
+        ];
+        for (kind, group, artifact, version) in cases {
+            f.json("loader-instance", json!({"id":"loader-instance","clientVersion":"1.20.1","libraries":[{"name":format!("{group}:{artifact}:{version}")}]}));
+            for (format, manifest_name) in [("modrinth", "modrinth.index.json"), ("mcbbs", "mcbbs.packmeta"), ("native", "launcher.packmeta")] {
+                let cancel = Cancel::default();
+                let p = plan(&f.0, "loader-instance", &json!({}), &Options::parse(&empty_options(format)).unwrap(), &cancel).unwrap();
+                let bytes = write_archive(Cursor::new(Vec::new()), &p, &cancel, &reporter()).unwrap().into_inner();
+                let path = f.0.join(format!("loader-{kind}-{format}.zip"));
+                fs::write(&path, bytes).unwrap();
+                let mut file = fs::File::open(&path).unwrap();
+                let mut archive = ZipArchive::new(file.try_clone().unwrap()).unwrap();
+                let manifest: Value = serde_json::from_reader(archive.by_name(manifest_name).unwrap()).unwrap();
+                if format == "modrinth" {
+                    let dependency = if matches!(kind, "fabric" | "quilt") { format!("{kind}-loader") } else { kind.to_owned() };
+                    assert_eq!(manifest["dependencies"][dependency], version, "{kind}");
+                } else {
+                    assert_eq!(manifest["mod_loader"], kind, "{kind}");
+                    assert_eq!(manifest["mod_loader_version"], version, "{kind}");
+                }
+                drop(archive);
+                let planned = super::super::plan::plan(&mut file, path.to_str().unwrap(), None).unwrap();
+                let loader = planned.loader.unwrap_or_else(|| panic!("{kind}/{format} 未声明加载器"));
+                assert_eq!(loader.kind, kind);
+                assert_eq!(loader.version, version);
+            }
+        }
     }
     #[test]fn real_export_publish_roundtrips_through_current_probe_in_all_three_formats(){
         let f=Fixture::new();f.base();f.file("mods/测试.jar",b"mod content");f.file("shaderpacks/shader.zip",b"shader content");
