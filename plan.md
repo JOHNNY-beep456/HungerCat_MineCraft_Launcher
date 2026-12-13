@@ -2421,8 +2421,17 @@ $env:PATH="$msvc\bin\Hostx64\arm64;$env:PATH"
   （JSON / TOML 打错会让整条 CI 直接失败），全平台产物仍以 CI 为准。
 
 **验证**：
-- 本机 `npx tauri build --bundles nsis` 通过，`hcmcl-tauri.exe` 的 FileVersion 为 `0.8.4`。
-- 标签与 Release 的真实结果需在 CI 运行结束后回填到本节（本次会话内未能等到
-  GitHub Actions 完成时，应写明「CI 排队 / 运行中」而不是「已发布」）。
+- 本机 `npx tauri build --bundles nsis` 通过，`hcmcl-tauri.exe` 的 FileVersion 为 `0.8.4`，
+  产物 `HungerCat MineCraft Launcher_0.8.4_x64-setup.exe`（15,133,887 B）。
+- 提交 `3d5ebfd` 与标签 `v0.8.4` 已推送；CI run **49044516031** 全部 9 个 job 成功
+  （Windows x64 22m14s / x86 23m48s / arm64 22m40s，Linux x86_64 8m11s / aarch64 7m57s /
+  armv7l 8m51s，macOS 19m11s，Store 上传包 22s，汇总 20s，总计约 24 分钟）。
+- Draft Release 自带 **25 个产物**：Windows 三架构各 4 项（NSIS `.exe`、`.msi`、便携 ZIP（含
+  `.sha256`）、自签名 `.msix` + `.cer`，其中便携 ZIP 与 sha256 合计 6 个文件）、Linux
+  `amd64` / `arm64` / `armhf` 的 `.deb` 与 `amd64` / `aarch64` 的 `.AppImage`、macOS
+  `x64` / `aarch64` 的 `.dmg`；`.msixbundle` / `.msixupload` 只作 Actions 产物，未进 Release。
+- 已用 0.8.4 的更新日志替换工作流里沿用 0.8.3 的旧 Release 正文，并把 `v0.8.4` 从 Draft
+  发布为 **Latest**（2026-12-13T00:39:01Z）。
 
-**未验证**：CI 全平台产物的实际构建结果、MSIX 商店包、签名与真实安装升级路径。
+**未验证**：产物的签名有效性（MSIX 为自签名、macOS 未签名）、真实机器上的覆盖安装与升级路径、
+Android APK（CI 不出 APK，只有 Windows/Linux/macOS 产物）。
