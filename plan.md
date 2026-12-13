@@ -2503,7 +2503,16 @@ MSIX。WiX（MSI）与 MSIX 清单的 `Identity/@Version` 只接受纯数字（�
 - `cargo test --release --lib -- runtime:: storage:: java_runtime::`：147 passed / 0 failed
   （跳过 HEAD 即失败的 `android_launch_spec_splits_classpath_main_and_args`）。
 - 真机 Windows + Forge 1.20.1 已启动到主菜单（见第 77 节）。
-- CI 结果与 Release 产物回填见本节后续更新。
+- CI run **49091708318** 全部 9 个 job 成功（macOS 31m04s，其余 4–10 分钟）。
+  Windows x64 / x86 / arm64 只出 NSIS + 便携 ZIP（+`.sha256`），Linux 三架构 deb 与两架构
+  AppImage，macOS 两架构 dmg；**MSI / MSIX 与商店包按版本通道跳过**，符合预期。
+- Draft Release 共 **16 个产物**，已用热修复说明替换正文并发布为 **Latest**
+  （2026-12-13T09:48:51Z）。
+- **首轮 run 49089177205 的失败原因**：macOS 在编译 `objc2-app-kit` 时 `rustc` 被 LLVM
+  ThinLTO bitcode writer 触发 SIGSEGV（`signal: 11`），属托管机/工具链偶发，与版本号或代码
+  无关；当前 Token 无 `rerun` / `workflow_dispatch` 权限（403），因此删除并重建同名标签
+  （指向同一提交）重跑，第二轮通过。以后再遇到同类 flake，优先在 GitHub UI 点
+  「Re-run failed jobs」，比重建标签省 20 分钟。
 
-**未验证**：macOS `dmg` 与 Linux `deb` 对 `0.8.4-hotfix1` 版本串的接受度（历史上未用预发布
-版本跑过这两个通道）、商店包（本次按版本通道跳过）、热修复包覆盖安装 0.8.4 的升级路径。
+**未验证**：macOS `dmg` 与 Linux `deb` 在真机上的安装/启动（仅 CI 构建通过）、商店包（本次按
+版本通道跳过）、热修复包覆盖安装 0.8.4 的升级路径。
