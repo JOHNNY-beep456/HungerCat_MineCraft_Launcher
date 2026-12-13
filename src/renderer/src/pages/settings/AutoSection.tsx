@@ -77,6 +77,7 @@ export function AutoFields({ section }: { section: string }): JSX.Element {
             value={String(value)}
             disabled={disabled}
             onChange={set}
+            size="sm"
             options={(ui.options ?? []).map((o) => ({ value: o.value, label: t(o.labelKey) }))}
           />
         )

@@ -12,7 +12,7 @@
 | 技术栈 | 主产品为 Tauri v2 + Rust + React/TypeScript；**Electron 版已归档到 `HCMCL_old/`（2026-11-14），不再随根构建**，仅作对照；Lite 为独立产品 |
 | 样式 | **单文件** `src/renderer/src/index.css`（4000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
 | 服务端 | PHP，位于 `server/`，**gitignore，不入库**，手动部署 |
-| 当前版本 | 以 `package.json` 为准；当前 `0.8.3-dev3`（Android versionCode 9872），批次进度及验证时间点见 `plan.md` 第 43–68 节 |
+| 当前版本 | 以 `package.json` 为准；当前 `0.8.4`（Android versionCode 9880），批次进度及验证时间点见 `plan.md` 第 43–76 节 |
 | 社区版 | HCMCL CE 在独立仓库 `JOHNNY-beep456/HCMCL-CE`；本地 `HCMCL CE/` 是独立 Git 仓库，父仓库 `.gitignore` 已排除，禁止在父仓库内提交其文件；CE 已合并进原服务端（`server/ce/` 模块、`server/pages/` 页面、`api.php` 的 `/api/v1`、`data.json` 的 `ce` 字段、`server/admin/` 审核标签） |
 
 ```bash
@@ -173,6 +173,14 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
   - **arm64 还要 clang**（ring 的汇编），否则 cc-rs 报 `failed to find tool "clang"`：
     本机在 `VC\Tools\Llvm\x64\bin`（**不是** `C:\Program Files\LLVM`，CI 上才是），
     把它加进 `PATH` 并设 `LIBCLANG_PATH` 指同一目录。
+  - **x86 联机内核的 thunk-rs 会自己从 GitHub 下载 VC-LTL / YY-Thunks**：本网络常报
+    `Download libraries from "https://github.com/Chuyu-Team/VC-LTL5/..." failed`。
+    构建前设镜像即可，不要改脚本或关校验：
+    ```powershell
+    $env:VC_LTL_URL='https://ghfast.top/https://github.com/Chuyu-Team/VC-LTL5/releases/download/v5.2.2/VC-LTL-Binary.7z'
+    $env:YY_THUNKS_URL='https://ghfast.top/https://github.com/Chuyu-Team/YY-Thunks/releases/download/v1.1.7/YY-Thunks-Objs.zip'
+    ```
+    编完记得把 `resources/easytier` 还原成 x64（先备份，脚本会直接覆盖）。
   - **联机内核必须按架构现编再打包**：`resources/easytier/` 是单一目录，三架构共用，
     所以只能「换内核 → 打包」串行做，编完**记得还原成 x64**，否则下次本机构建带入错架构内核。
     ```powershell
@@ -357,6 +365,32 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
     「从 `/` 逐级 `openat`」的写法在 Android 上都会误判。当前规则：末级（启动器自建对象）任何平台都拒绝链接；
     祖先级只在桌面拒绝（`crate::path_alias::link_is_fatal(final_segment)`）；目录锚点打不开时退回 `O_PATH`
     （仍可 `openat`/`fstat`，只是不能枚举）。新增路径校验代码前先看 `modpack/access.rs` 的 `native` 模块。
+  - **整合包成员允许改名，官方元数据按 URL 绑定**：中文社区包常给 `files[].path` 加中文前缀 /
+    「 - 副本」等（如 `[螃蟹的路灯] ….jar`、`CozyUI+.zip`），安装目标仍用清单 path。
+    `catalog::prepare_pack_modrinth` 走 `bind_modrinth_pack_by_url`（只按官方 URL 匹配版本文件、
+    用官方 filename 建 BoundDownload），**不要**改回导出路径的「本地名 == 官方名」校验
+    （`bind_modrinth_download` / `bound_modrinth_file` 的 filename 相等判断），否则改名包整体导入失败。
+    本地安装名仍须过 `leaf()`；大小与 SHA-1/SHA-512 仍与官方元数据逐一对账。
+  - **整合包加载器版本必须可往返**：导出清单要写实例里真实的加载器版本
+    （Fabric / Quilt / Forge / NeoForge），**不要**写 `*` —— 导入侧 `validate_plan` 明确拒绝
+    通配版本（`modpack/import.rs`）。导出识别加载器只按坐标 `group:artifact`
+    （`net.fabricmc:fabric-loader`、`org.quiltmc:quilt-loader`、`net.minecraftforge:forge`、
+    `net.neoforged:neoforge|forge`），不要退回「组名包含即命中」，否则会把
+    bootstraplauncher 之类的同组依赖当成加载器。
+  - **Forge 裸版本号在安装时补前缀**：Modrinth 清单写 `forge: "47.2.0"`、CurseForge 写
+    `forge-47.2.0`，而 Maven 坐标是 `1.20.1-47.2.0`。`forge::parse_request` 只对
+    「纯数字点分且不含横线」的 Forge 版本补 `{mc}-`；`latest`、已带横线的其它版本
+    仍由 `matches_mc` 拒绝，不要放宽成「任何版本都补前缀」。
+  - **删除实例必须带版本目录**：`manage:deleteVersion` 的第二参数是 `dirId`（同 `manage:mods`）。
+    整合包可装进非生效目录，删除若省略 `dirId` 会落到当前生效目录，轻则「目录项不存在」，
+    重则误删同名实例。新增实例级危险操作时同样要先确认目标目录。
+  - **整合包来源随实例落盘**：从「资源下载」安装时，`instance.json` 会多一个
+    `pack:{source,slug,versionId,versionNumber}`（只允许这四个键）。更新只认这份来源，
+    本地 zip 导入没有来源就不显示更新；读侧 `modpack::source` 对缺失/损坏一律返回 `null`。
+  - **便携版是真正绿色**：exe 旁普通文件 `portable.flag` + 数据根 `exe/HCMCL/` 同时成立才算便携
+    （`storage.rs::portable_marker`），回退 `%APPDATA%` 时 `portable` 必须为 false；
+    便携模式跳过 Electron 旧数据迁移。打包脚本 `scripts/package-portable.ps1` 会校验
+    exe 与联机内核的 PE machine。
   - **Gradle wrapper 只在首次真正下载**：本机 `~/.gradle/wrapper/dists/gradle-9.6.1-bin/` 下已有完整解压副本，
     若 `gradlew` 又去 `services.gradle.org` 拉 zip（`Read timed out`），把已解压的 `gradle-9.6.1` 拷进 wrapper
     按官方 URL 算出的哈希目录并补 `gradle-9.6.1-bin.zip.ok`，即可离线复用，不必改 `distributionUrl`。
@@ -603,6 +637,43 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 本地安全核对几十毫秒就结束，没有这段等待骨架会一闪而过像界面抖动。
 `scripts/test-boot-gate.mjs` 有断言（改常量或删 `remaining` 分支会直接红），别绕过它。
 
+### 4.12 透明浮层窗口必须清掉 index.html 的解析期底色
+
+**现象**：桌面歌词 / AI HUD 整块显示为不透明黑板，卡片浮在黑底上（用户截图，采样像素 `#04060F`）。
+
+**根因**：`src/renderer/index.html` 的 `<style>` 里 `html { background-color:#04060f }` 是为防
+**主窗口** WebView2 首帧白闪加的，但它对**所有**窗口在解析期生效。透明浮层
+（`hud / danmaku / ai-hud / ai-ball / mini`）共用这份 index.html，`body`/`#root` 虽被
+`hc-tauri-ai-hud--page` 等规则清成透明，`<html>` 这层仍不透明 → 整窗黑板。
+
+**做法**：`main.tsx` 模块求值期对上述 windowKind 立即
+`document.documentElement.style.backgroundColor = 'transparent'`（内联样式压过解析期 stylesheet）。
+这些窗口创建时 `visible(false)`、内容就绪后才 show，显示前模块已执行，故无黑闪；
+主窗口保留解析期底色，白闪防护不变。**不要**改成在 index.html 加内联 `<script>` 提前标记
+（`test-boot-gate.mjs` 断言 index.html 无内联脚本），也**不要**把解析期底色直接删掉（主窗口会白闪）。
+
+---
+
+### 4.13 设置页字号与控件刻度：只许用 `.settings-page` 作用域
+
+**现象**：设置页左侧行标签 13px，右侧控件却是 36px 输入框 / 38px 按钮 / 约 40px 分段控件，
+字号与高度都不同档，行与行的视觉重心对不齐；板块标题沿用 `.title`（20px）紧挨 13px 行标签，层级断层。
+
+**做法**（0.8.4-dev2 起）：
+- 字号阶梯固定为 页标题 28px（`.display`）→ 板块标题 17px → 子标题 14px → 行标签 13px
+  → 说明 12px（`.caption`）。板块标题在 `settings/parts.tsx` 的 `Section` 里写 17px，
+  不要改回 `.title`（那个 20px 是给页面级标题用的）。
+- 行内「盒状控件」统一 32px 高 / 13px 字：规则写在 `index.css` 的
+  `#root .settings-page .input` / `#root .settings-page .btn`（含 `select-2line` 与 `textarea`
+  的放开高度分支）。**必须同时带 `.settings-page` 和 `#root` 两层**：只写 `.settings-page`
+  会被各皮肤写在文件更后面、带 `:not()` 的 `.input` 规则（Material 46px、GitHub 32px 等，
+  特异性 (0,3,0)）盖掉；`#root` 把它抬到 (1,2,0)。裸改 `.input` / `.btn` 更不行——会把其它
+  页面的 36 / 38px 规格一起改掉。圆角留给皮肤令牌，别在设置页规则里覆写。
+- 分段控件用 `Segmented size="sm"`：组内按钮 22px + 容器 `p-1`（8px）+ 边框 1px×2 = 整组 32px。
+  默认档仍是其它页面在用的尺寸，别把默认值改小。
+- 开关保持 28px，靠 `Row` 的 `items-center` 居中即可；不要为了「凑 32」把它拉高。
+- 新增设置行若自带自定义控件，字号用 13px、盒状控件用 32px 高，否则会重新出现同档不一致。
+
 ---
 
 ## 5. 主进程 / Electron 陷阱（代码已归档至 `HCMCL_old/`，仅供对照）
@@ -699,11 +770,42 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
    Tauri 客户端（`runtime=tauri-v2` 查询）也绝不回退 Electron 产物。选择顺序与既有
    `hc_pick_version_for_target` 一致（latestVersion 优先，其次 publishedAt 最新）。
 8. 语法检查用 `php -l` 并以**退出码**判定（PowerShell 管道会让输出乱码）。
-9. **自定义圆点列表要关掉原生序号**：更新日志时间轴是 `<ol class="timeline">`，浏览器会把
-   `1. 2. 3.` 画进左侧 28px 留白，正好与圆点重叠、露出半截数字（用户截图报过）。
-   `components.css` 的 `.timeline` 已写 `list-style: none`，条目的入场动画
-   `timeline-in` 与最新版圆点的呼吸光晕 `timeline-dot` 也在这里；`prefers-reduced-motion`
-   与「简流模式」由 `base.css` 全局关掉动画。新增同类列表别忘 `list-style: none`。
+9. **GitHub Release 自动同步**（`server/lib/github.php`，2026-12-09）：
+   - 触发：Webhook `POST api.php?action=github_webhook`（HMAC-SHA256，事件只处理
+     `release` 的 `published/released/prereleased`）、后台 `admin_github_sync`、CLI
+     `php github-sync.php [--all] [--dry-run]`（CLI 守卫 + 与后台共用发布锁）。
+   - 必须先 `hc_github_release_record()` 纯映射、再 `hc_github_upsert()` 合并；SHA-256 只取
+     GitHub 资产 `digest`，**缺 digest 直接跳过并告警**，不要在服务端下载补算。
+   - 正式版（非 pre-release）才设 `latestVersion`，且必须 `version_compare(..., '>')`；
+     pre-release 只登记；`important` 保留后台手工值。
+   - 产物识别新增两条硬规则：`win32-ia32` 必须在 `hc_tauri_target_kinds()` 里（客户端 32 位
+     请求它）；`*_portable.zip` 没有平台字样时归 Windows（`hc_artifact_platform`）。
+     自动同步还要求文件名带架构标识，避免无名 exe 覆盖正式包。
+   - Token / Webhook Secret 可在后台保存到 `data.json` 的 `github` 段（该文件已被
+     Apache `.htaccess` 与 Nginx 配置拒绝外部访问）；任何接口只回 `hasToken` /
+     `hasWebhookSecret`，**绝不回显凭据**。`config.php` 的常量只是初始默认值。
+     后台语义与 S3 一致：密码框留空 = 不修改，显式 clearToken / clearSecret 才清空。
+     下载链接可加 `HC_GITHUB_DOWNLOAD_PREFIX`（后台叫「下载镜像前缀」，必须 https）。部署说明见
+     [docs/server-github-sync.md](docs/server-github-sync.md)。
+   - **可选转存 S3**（后台勾选「同时把产物上传到 S3」/ CLI `--upload-s3`）：先下载到临时文件，
+     按 GitHub `digest` + `size` 校验，再 `hc_s3_put_file`；链接只写 `hc_s3_download_url()`
+     （公开/私有桶都能用）。单个资产失败只告警并保留镜像 GitHub 链接。上传发生在取发布锁之前。
+     服务端下载先直连 GitHub，失败自动改用镜像前缀重试；**镜像前缀只加在 GitHub 链接上，
+     S3 地址不得再加前缀**。Webhook 永远不触发上传（避免超时），只有后台/CLI 会转存。
+9. **站点只有一套「极简」外观，不要再加 `data-mode`**：2026-11-30 起「普通 / 极简」两档合并，
+   顶部「普通｜极简」切换与 `hc-mode` 存储已删除（`shell.php`、`admin/index.html`、`assets/app.js`）。
+   极简规则已从 `[data-mode='simple']` 条件里提成无条件：
+   - `assets/base.css`：**只关质感、不关动效** —— 页头不模糊、全局 `box-shadow: none !important`；
+     `transition` / `animation` 全部保留（时间轴淡入、圆点呼吸、弹窗弹出、加载转圈都正常）。
+   - 打开页面时有入场动画：`.site-header` 用 `hc-page-drop`、`main` 用 `hc-page-rise`、
+     `.site-footer` 用 `hc-page-fade`（三者都在 `base.css`，载入即播一次，`prefers-reduced-motion`
+     下自动降为 0.01ms）。后台 `admin.css` 复用 `hc-page-rise`，侧栏另有 `hc-side-in`。
+   - `admin/admin.css`：卡片 / 弹窗 / 按钮实色 `var(--surface-flat)` + 细描边，背景光斑不显示。
+   需要层级就用描边与底色，不要靠阴影；**别再往这两个文件里加 `animation: none`**。
+10. **自定义圆点列表要关掉原生序号**：更新日志时间轴是 `<ol class="timeline">`，浏览器会把
+    `1. 2. 3.` 画进左侧 28px 留白，正好与圆点重叠、露出半截数字（用户截图报过）。
+    `components.css` 的 `.timeline` 已写 `list-style: none`；条目的 `timeline-in` 与最新版圆点的
+    `timeline-dot` 呼吸光晕正常播放。新增同类列表别忘 `list-style: none`。
 
 ---
 
@@ -783,3 +885,15 @@ Tauri / SDL 已有部分隔离原生场景记录，只能证明对应平台与�
 - 账号导入只做来源字段到 HCMCL 账号模型的映射，不猜源 OAuth 客户端：PCL 正式版与 HMCL 的微软 Client ID 不在账户文件里（构建注入 / JAR 清单），缺失时只能标为重新登录或临时可用。PCL 的 `CacheMs*ProfileJson` 是加密项，未列入解密键时名称 / UUID / 皮肤会整体丢失；HMCL 离线皮肤的本地文件与内置贴图不在导入范围，只迁移模型。新增来源字段先对照上游提交，测试用虚构凭据，不读取真实账号。
 - Modrinth App 与官方启动器导入只读固定默认位置：`%APPDATA%\ModrinthApp\app.db` 以只读 SQLite 连接读取 `minecraft_users` / `instances`（旧版 `profiles`），账号令牌只交给既有导入会话，不回传页面或日志；官方启动器实例导入必须先由后端登记与文件选择器同源的目录身份授权，再复用 `external_versions` 扫描与导入，不能新开绕过授权的复制路径。Modrinth 实例复制必须拒绝符号链接、跳过宿主生成文件、限制数量与大小、失败时只删除本次新建的实例目录；未知加载器、移动端、数据库被占用都要明确拒绝，不猜测。
 - Android 进程内 JVM 的边界必须原样保留：`JNI_CreateJavaVM` 只在 `surfaceCreated` 之后调用（GLFW 建窗要 `ANativeWindow`），屏幕尺寸与其它 JNI 查询一律带超时并可降级，跨线程调用先 `attach_current_thread` 再释放。运行时选择按 `javaVersion.majorVersion` 走「内置 / 已下载 / 有来源可下载 / 明确拒绝」四条分支，**不允许**在无来源时静默换用别的版本而不写明。`SOURCES` 只登记核对过 sha256 的条目；新增来源前先下载实测哈希，不能把「上游文件存在」当作可下载。声明的验证只到 `cargo check --target aarch64-linux-android` 与 Kotlin 编译，编译通过不等于 Forge 能起、运行时可解压、触控可用——设备端表现（尤其 Java 8/21 的真实启动与触控手感）一律标注未验证。
+- Java 自动安装（`java:install`）只写数据根：安装根是 `Storage::java_root()`（便携版 `exe/HCMCL/java`，普通版 `AppData/<app>/java`），**不依赖当前游戏目录**；因此 `lib.rs` 在 `operation_game_dir` 之前就分派该 channel，弹窗点下即失败的多是元数据阶段。`javaRootAbs` 与 `portable` / `gameDirAbs` 一样是只读派生物，禁止从 `settings:set` 写入或落盘；改数据根会连带改变它，写断言时别把它当成持久化字段。检测侧 `runtime::java_scan_roots` 先扫数据根 `java/` 再扫各游戏目录 `java/`（兼容旧的 `<gameDir>/java` 安装）。下载链路的约束：**不设全局总超时**（只有单候选 `PACKAGE_ATTEMPT_SECS` + 分块停滞超时），官方失败后才按 `JAVA_MIRROR_PREFIXES` 前缀走镜像，镜像只加速、完整性仍以 Adoptium 官方 SHA-256 与大小为准，不能为了「能下」放宽摘要校验或扩大重定向域白名单。元数据与归档缓存都在数据根 `.hcmcl-cache/java/`：元数据接口不可达时回退上次成功缓存，归档校验通过即复用。错误必须带阶段前缀（元数据 / 下载 / 校验 / 解压 / 探测 / 发布 / 保存），否则前端只把它写进启动日志，用户看到的仍是「任务一闪而过」。32 位 Windows 走 Temurin x86（`target_platform` 的 `x86` 分支与 `binary.rs` 的 PE `0x14c`），是否有对应主版本以 Adoptium 元数据为准。
+
+---
+
+## HCMCL Lite（独立产品，Windows 单平台）
+
+- 目录：`HungerCat MineCraft Launcher Lite/`，纯 C++17 + SDL2 自绘，**不在父仓库入库**（根 `.gitignore` 已排除）。构建入口为 `scripts/build.ps1`，打包入口为 `scripts/package-windows.ps1`；`build.sh`、`package-linux.sh`、`test-package-linux.sh` 已于 2026-12 删除，CMake 对非 Windows 平台直接报错。
+- 验证命令（VS 2022 BuildTools 自带 CMake）：
+  `cmake --build <build-dir> --config Release`，再 `cmake --build <build-dir> --config Release --target RUN_TESTS`。2026-12-01 Windows x64 全量 **18/18 CTest**，native-window 94.89s。
+- 打包：`package-windows.ps1 -BuildDir <build> -Executable <build>\Release\HungerCatLite.exe -Version 0.7.6-dev2 -Architecture x64 -LicenseManifest <manifest.json> -RuntimeDirectories <VC143.CRT x64> -RuntimeLibraries @('msvcp140.dll','msvcp140_codecvt_ids.dll','vcruntime140.dll','vcruntime140_1.dll') -DistRoot <新的 dist 目录>`。命令行用 `-File` 传数组会被合并成单个字符串，必须在当前 PowerShell 会话用 `&` 调用。
+- 界面约定：侧边栏固定 208px，内容区从 x=256/y=138 开始；`button/choose/field` 等共享控件的 id 是 native-window 测试的点击契约，改布局时保留 id 与可滚动可达性。卡片使用 `rounded(panel)` 自动 1px 描边；新增颜色优先复用 `bg/panel/cardBorder/line/fg/muted/blue/red`。
+- 当前产物：`dist-native-20261201-ui/`（便携 ZIP、根级更新 ZIP 与 SHA-256）。未签名、未上传；真实游戏启动、外网账号与人工跨 DPI 视觉仍未验收。

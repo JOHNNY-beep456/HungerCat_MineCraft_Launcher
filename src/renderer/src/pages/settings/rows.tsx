@@ -41,6 +41,7 @@ function LanguageRow(): JSX.Element {
       <Segmented
         value={settings.language}
         onChange={(v) => void updateSettings({ language: v })}
+        size="sm"
         options={LOCALES.map((l) => ({ value: l.value, label: l.label }))}
       />
     </Row>
@@ -174,6 +175,7 @@ function CustomBackgroundRow(): JSX.Element {
               <Segmented
                 value={String(count)}
                 onChange={(v) => void updateSettings({ customBackgroundCount: Number(v) })}
+                size="sm"
                 options={[1, 2, 3].map((n) => ({
                   value: String(n),
                   label: t('settings.customBg.count', { n })
@@ -201,6 +203,7 @@ function CustomBackgroundRow(): JSX.Element {
                 <Segmented
                   value={settings.customBackgroundDirection}
                   onChange={(v) => void updateSettings({ customBackgroundDirection: v })}
+                  size="sm"
                   options={[
                     { value: 'vertical', label: t('settings.customBg.direction.vertical') },
                     { value: 'horizontal', label: t('settings.customBg.direction.horizontal') },
@@ -364,6 +367,7 @@ function ModeRow(): JSX.Element {
         <Segmented
           value={settings.mode}
           onChange={(v) => void updateSettings({ mode: v })}
+          size="sm"
           options={[
             { value: 'normal', label: t('settings.mode.normal') },
             { value: 'local', label: t('settings.mode.local') },
@@ -753,6 +757,7 @@ function SkinThemeRow(): JSX.Element {
             <Segmented
               value={settings.materialStyle}
               onChange={(v) => void updateSettings({ materialStyle: v })}
+              size="sm"
               options={[
                 { value: 'baseline', label: t('settings.exp.material.baseline') },
                 { value: 'you', label: t('settings.exp.material.you') },
@@ -771,6 +776,7 @@ function SkinThemeRow(): JSX.Element {
             <Segmented
               value={settings.githubStyle}
               onChange={(v) => void updateSettings({ githubStyle: v })}
+              size="sm"
               options={[
                 { value: 'system', label: t('settings.exp.github.system') },
                 { value: 'light', label: t('settings.exp.github.light') },
@@ -1121,6 +1127,7 @@ function GameWindowSizeRow(): JSX.Element {
         <Segmented
           value={settings.gameWindowSize}
           onChange={(v) => void updateSettings({ gameWindowSize: v })}
+          size="sm"
           options={[
             { value: '720p', label: '720P' },
             { value: '1080p', label: '1080P' },

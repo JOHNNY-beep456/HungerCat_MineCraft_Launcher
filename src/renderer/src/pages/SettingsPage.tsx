@@ -28,7 +28,7 @@ export function SettingsPage(): JSX.Element {
   const { t } = useApp()
 
   return (
-    <div className="flex h-full flex-col gap-5">
+    <div className="settings-page flex h-full flex-col gap-5">
       <div>
         <h1 className="display">{t('settings.title')}</h1>
         <p className="caption mt-1">{t('settings.subtitle')}</p>

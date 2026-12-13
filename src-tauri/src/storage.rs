@@ -702,6 +702,15 @@ impl Storage {
         self.resolve_game_dir(&data)
     }
 
+    /// Java 运行时的统一安装根：跟随数据根（便携版即 `exe/HCMCL/java`）。
+    /// 与游戏目录解耦，换 gameDir / 换实例都不会让已装运行时“丢失”。
+    pub(crate) fn java_root(&self) -> Result<PathBuf> {
+        let root = self.context.root.join("java");
+        create_private_dir(&root)?;
+        let root = fs::canonicalize(&root).map_err(|_| "无法解析 Java 运行时目录".to_string())?;
+        Ok(root)
+    }
+
     fn resolve_game_dir(&self, data: &Data) -> Result<PathBuf> {
         let path = PathBuf::from(data.settings["gameDir"].as_str().ok_or("游戏目录无效")?);
         if path.is_absolute() { Ok(path) }
@@ -713,6 +722,8 @@ impl Storage {
         let mut settings = data.settings.clone();
         settings.insert("portable".into(), json!(self.context.portable));
         settings.insert("gameDirAbs".into(), json!(path_string(&self.resolve_game_dir(data).expect("已校验游戏目录"))));
+        // 只读派生：Java 统一装在数据根下，前端不可改写。
+        settings.insert("javaRootAbs".into(), json!(path_string(&self.context.root.join("java"))));
         settings.insert("aiApiKeySet".into(), json!(data.api_secrets.contains_key("api:ai")));
         settings.insert("uapisApiKeySet".into(), json!(data.api_secrets.contains_key("api:uapis")));
         Value::Object(settings)
@@ -893,7 +904,7 @@ fn defaults(context: &Context) -> Map<String, Value> {
 fn apply_settings(settings: &mut Map<String, Value>, patch: &Map<String, Value>, context: &Context) -> Result<()> {
     let defs = defaults(context);
     for (key, value) in patch {
-        if matches!(key.as_str(), "portable" | "gameDirAbs" | "aiApiKeySet" | "uapisApiKeySet") {
+        if matches!(key.as_str(), "portable" | "gameDirAbs" | "javaRootAbs" | "aiApiKeySet" | "uapisApiKeySet") {
             return Err(format!("设置 {key} 是只读派生字段"));
         }
         if key == "javaPath" && value.is_null() { settings.remove(key); continue; }
@@ -1608,7 +1619,7 @@ mod tests {
         for patch in [
             json!({"unknownField":true}), json!({"memoryMb":"4096"}), json!({"mode":"invalid"}),
             json!({"showServerStatus":1}), json!({"aiHistoryTurns":0}), json!({"portable":true}),
-            json!({"gameDirAbs":"fake"}), json!({"aiApiKeySet":true}), json!({"aiToolPolicy":{"tool":"invalid"}}),
+            json!({"gameDirAbs":"fake"}), json!({"javaRootAbs":"fake"}), json!({"aiApiKeySet":true}), json!({"aiToolPolicy":{"tool":"invalid"}}),
             // 自定义背景色：个数越界 / 方向不在枚举内 / 颜色不是 3 个与非法色值都必须拒绝
             json!({"customBackgroundCount":4}), json!({"customBackgroundDirection":"upside"}),
             json!({"customBackgroundColors":["#ffffff"]}), json!({"customBackgroundEnabled":"yes"}),
@@ -1789,8 +1800,21 @@ mod tests {
         assert_eq!(settings["portable"], true);
         assert_eq!(settings["gameDir"], "./.minecraft");
         assert_eq!(settings["gameDirAbs"], json!(path_string(&fixture.root.join("./.minecraft"))));
+        assert_eq!(settings["javaRootAbs"], json!(path_string(&fixture.root.join("java"))));
         let disk: Value = serde_json::from_slice(&fixture.bytes()).unwrap();
-        for key in ["portable", "gameDirAbs", "aiApiKeySet", "uapisApiKeySet"] { assert!(disk["settings"].get(key).is_none()); }
+        for key in ["portable", "gameDirAbs", "javaRootAbs", "aiApiKeySet", "uapisApiKeySet"] { assert!(disk["settings"].get(key).is_none()); }
+    }
+
+    #[test]
+    fn java_root_follows_data_root_not_game_dir() {
+        let fixture = Fixture::new();
+        let storage = fixture.storage(true);
+        // 换游戏目录不应改变 Java 安装根：便携版始终是数据根下的 java/。
+        call(&storage, "settings:set", &[json!({"gameDir":path_string(&fixture.root.join("other"))})]);
+        let root = storage.java_root().expect("解析 Java 安装根");
+        assert_eq!(root, fs::canonicalize(fixture.root.join("java")).expect("规范化 Java 安装根"));
+        assert!(root.is_dir());
+        assert_eq!(call(&storage, "settings:get", &[])["javaRootAbs"], json!(path_string(&fixture.root.join("java"))));
     }
 
     #[test]
@@ -1954,7 +1978,11 @@ mod tests {
         storage.context.root = blocked;
         assert!(storage.commit_version_change_for_backend("old", Some("new")).is_err());
         assert_eq!(fixture.bytes(), before);
-        assert_eq!(call(&storage, "settings:get", &[]), settings);
+        // javaRootAbs 是数据根的只读派生物；本测试把数据根指向被占用的文件以制造写盘失败。
+        let mut current = call(&storage, "settings:get", &[]);
+        assert_eq!(current["javaRootAbs"], json!(path_string(&storage.context.root.join("java"))));
+        current["javaRootAbs"] = settings["javaRootAbs"].clone();
+        assert_eq!(current, settings);
         assert_eq!(fs::read(&storage.context.root).unwrap(), b"keep");
     }
 

@@ -23,8 +23,12 @@ pub(crate) type Result<T> = std::result::Result<T, String>;
 
 const JSON_LIMIT: usize = 32 * 1024 * 1024;
 const ARCHIVE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
-const DOWNLOAD_TIMEOUT_SECS: u64 = 180;
-const CHUNK_TIMEOUT_SECS: u64 = 20;
+const CHUNK_TIMEOUT_SECS: u64 = 60;
+/// 单个下载候选（官方或某个镜像）的整体时限：慢速大包给足余量，但不无限等待。
+const PACKAGE_ATTEMPT_SECS: u64 = 1200;
+const METADATA_TIMEOUT_SECS: u64 = 30;
+/// GitHub 资产在部分网络会 502/超时；镜像只做传输加速，完整性仍以官方 SHA-256 为准。
+const JAVA_MIRROR_PREFIXES: &[&str] = &["https://ghfast.top/", "https://gh-proxy.com/"];
 const PACKAGE_HOST: &str = "github.com";
 const RELEASE_HOSTS: &[&str] = &[
     "github.com",
@@ -92,6 +96,9 @@ fn target_platform() -> Result<(&'static str, &'static str)> {
         "x64"
     } else if cfg!(target_arch = "aarch64") {
         "aarch64"
+    } else if cfg!(all(target_os = "windows", target_arch = "x86")) {
+        // 32 位 Windows 仍可用 Temurin 的 x86 JRE（是否有该主版本以 Adoptium 元数据为准）。
+        "x86"
     } else {
         return Err("当前 CPU 架构没有受支持的 Temurin JRE 安装包".into());
     };
@@ -231,10 +238,13 @@ fn bounded_read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+fn read_cached_metadata_package(root: &Path, major: u64, os: &str, arch: &str) -> Result<Package> {
+    let bytes = bounded_read(&safe_metadata_path(root, major)?, JSON_LIMIT)?;
+    package_from_metadata(&bytes, major, os, arch)
+}
+
 fn read_cached_package(root: &Path, major: u64, os: &str, arch: &str) -> Result<Package> {
-    let metadata = safe_metadata_path(root, major)?;
-    let bytes = bounded_read(&metadata, JSON_LIMIT)?;
-    let package = package_from_metadata(&bytes, major, os, arch)?;
+    let package = read_cached_metadata_package(root, major, os, arch)?;
     let archive = safe_archive_path(root, major, &package.name)?;
     let meta = fs::metadata(&archive).map_err(|_| "本地模式缺少 Java 归档缓存，未发起网络请求")?;
     if !meta.is_file() || meta.len() != package.size { return Err("本地模式 Java 归档缓存大小不符，未发起网络请求".into()); }
@@ -259,6 +269,41 @@ async fn read_metadata_response(mut response: reqwest::Response, limit: usize, c
     Ok(bytes)
 }
 
+/// 镜像前缀 + 官方 GitHub 地址；前缀必须是无凭据的 HTTPS，字节完整性仍由官方摘要保证。
+fn mirror_candidate(prefix: &str, official: &str) -> Result<reqwest::Url> {
+    let base = reqwest::Url::parse(prefix).map_err(|_| "Java 镜像前缀无效")?;
+    if base.scheme() != "https" || base.host_str().is_none()
+        || base.port().is_some_and(|port| port != 443)
+        || base.username() != "" || base.password().is_some()
+        || base.fragment().is_some() || base.query().is_some() {
+        return Err("Java 镜像前缀必须是无凭据的 HTTPS 地址".into());
+    }
+    let raw = format!("{}/{}", prefix.trim_end_matches('/'), official);
+    if raw.len() > 32_768 || raw.chars().any(char::is_control) {
+        return Err("Java 镜像地址无效".into());
+    }
+    let url = reqwest::Url::parse(&raw).map_err(|_| "Java 镜像地址无效")?;
+    if url.scheme() != "https" || url.host_str().is_none()
+        || url.port().is_some_and(|port| port != 443)
+        || url.username() != "" || url.password().is_some() || url.fragment().is_some() {
+        return Err("Java 镜像地址无效".into());
+    }
+    Ok(url)
+}
+
+/// 下载候选：官方优先，随后逐个镜像前缀。返回 (标签, URL)，标签用于汇总错误。
+fn package_candidates(package: &Package) -> Result<Vec<(String, reqwest::Url)>> {
+    let official = package_url(&package.url, package.major, false)?;
+    let mut candidates = vec![("官方".to_string(), official)];
+    for prefix in JAVA_MIRROR_PREFIXES {
+        if let Ok(url) = mirror_candidate(prefix, &package.url) {
+            let host = url.host_str().unwrap_or("镜像").to_string();
+            candidates.push((format!("镜像 {host}"), url));
+        }
+    }
+    Ok(candidates)
+}
+
 struct Client {
     client: reqwest::Client,
 }
@@ -271,7 +316,7 @@ impl Client {
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(12))
-                .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
+                // 不设全局总超时：JRE 包在慢网下可能远超 180 秒，改由分块停滞超时与单候选时限约束。
                 .user_agent("HCMCL-Tauri/0.7.6")
                 .pool_max_idle_per_host(8)
                 .build().ok()
@@ -285,20 +330,43 @@ impl Client {
         cancelled(cancel)?;
         let response = tokio::select! {
             _ = cancel.cancelled() => return Err("Java 下载已取消".into()),
-            result = self.client.get(url).send() => result.map_err(|_| "无法获取 Adoptium Java 元数据")?,
+            result = self.client.get(url).timeout(Duration::from_secs(METADATA_TIMEOUT_SECS)).send() => result.map_err(|_| "无法获取 Adoptium Java 元数据".to_string())?,
         };
         read_metadata_response(response, JSON_LIMIT, cancel).await
     }
 
+    /// 依次尝试官方与镜像候选；单候选最多两次，每次有整体时限，失败后清理半成品。
     async fn package(&self, package: &Package, target: &Path, cancel: &downloads::Cancel, progress: &ProgressSink) -> Result<()> {
-        let mut url = package_url(&package.url, package.major, false)?;
+        let parent = target.parent().ok_or("Java JRE 临时文件没有父目录")?;
+        fs::create_dir_all(parent).map_err(|_| "无法创建 Java 下载目录")?;
+        let candidates = package_candidates(package)?;
+        let mut failures: Vec<String> = Vec::new();
+        for (label, candidate) in candidates {
+            for attempt in 0..2 {
+                cancelled(cancel)?;
+                let _ = fs::remove_file(target);
+                let result = tokio::time::timeout(
+                    Duration::from_secs(PACKAGE_ATTEMPT_SECS),
+                    self.download_candidate(candidate.clone(), package, target, cancel, progress),
+                ).await;
+                match result {
+                    Ok(Ok(())) => return Ok(()),
+                    Ok(Err(error)) => failures.push(format!("{label} 第 {} 次：{error}", attempt + 1)),
+                    Err(_) => failures.push(format!("{label} 第 {} 次：超过 {PACKAGE_ATTEMPT_SECS} 秒未完成", attempt + 1)),
+                }
+                let _ = fs::remove_file(target);
+            }
+        }
+        Err(format!("Java 下载失败：{}", failures.join("；")))
+    }
+
+    async fn download_candidate(&self, mut url: reqwest::Url, package: &Package, target: &Path, cancel: &downloads::Cancel, progress: &ProgressSink) -> Result<()> {
         let mut response = None;
         for hop in 0..=5 {
             cancelled(cancel)?;
-            let candidate = package_url(url.as_str(), package.major, hop > 0)?;
             let result = tokio::select! {
                 _ = cancel.cancelled() => return Err("Java 下载已取消".into()),
-                result = self.client.get(candidate.clone()).send() => result.map_err(|_| "Java JRE 下载连接失败")?,
+                result = self.client.get(url.clone()).send() => result.map_err(|_| "Java JRE 下载连接失败".to_string())?,
             };
             if result.status().is_redirection() {
                 if hop == 5 {
@@ -309,13 +377,13 @@ impl Client {
                     .get(reqwest::header::LOCATION)
                     .and_then(|v| v.to_str().ok())
                     .ok_or("Java JRE 下载重定向缺少地址")?;
-                let next = candidate.join(location).map_err(|_| "Java JRE 下载重定向地址无效")?;
+                let next = url.join(location).map_err(|_| "Java JRE 下载重定向地址无效")?;
                 package_url(next.as_str(), package.major, true)?;
                 url = next;
                 continue;
             }
             if !result.status().is_success() {
-                return Err("Java JRE 下载请求失败".into());
+                return Err(format!("HTTP {}", result.status().as_u16()));
             }
             response = Some(result);
             break;
@@ -324,8 +392,6 @@ impl Client {
         if response.content_length().is_some_and(|size| size > package.size) {
             return Err("Java JRE 下载超过元数据声明大小".into());
         }
-        let parent = target.parent().ok_or("Java JRE 临时文件没有父目录")?;
-        fs::create_dir_all(parent).map_err(|_| "无法创建 Java 下载目录")?;
         let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(target).await.map_err(|_| "无法独占创建 Java 临时归档")?;
         let mut received = 0u64;
         let mut pending: Vec<u8> = Vec::with_capacity(downloads::DOWNLOAD_CHUNK_BUFFER);
@@ -604,14 +670,34 @@ async fn install_worker(app: tauri::AppHandle, root: PathBuf, snapshot: Value, m
     cancel: Arc<downloads::Cancel>, progress: Arc<ProgressSink>) -> Result<String> {
     let (os,arch)=target_platform()?;
     let local=text(&snapshot,"mode")=="local";
+    let mut meta_note = "";
     let package=if local {
-        let r=root.clone();tokio::task::spawn_blocking(move||read_cached_package(&r,major,os,arch)).await.map_err(|_|"Java 缓存读取任务异常结束")??
+        let r=root.clone();tokio::task::spawn_blocking(move||read_cached_package(&r,major,os,arch)).await.map_err(|_|"Java 缓存读取任务异常结束")?
+            .map_err(|error|format!("元数据阶段：{error}"))?
     } else {
-        let metadata=Client::new()?.metadata(metadata_url(major,os,arch)?,&cancel).await?;
-        let package=package_from_metadata(&metadata,major,os,arch)?;
-        let r=root.clone();let c=cancel.clone();
-        tokio::task::spawn_blocking(move||downloads::write_bytes(&safe_metadata_path(&r,major)?,&metadata,&c)).await.map_err(|_|"Java 元数据保存任务异常结束")??;
-        package
+        let meta_url=metadata_url(major,os,arch)?;
+        match Client::new()?.metadata(meta_url.clone(),&cancel).await {
+            Ok(metadata) => {
+                let package=package_from_metadata(&metadata,major,os,arch).map_err(|error|format!("元数据阶段：{error}"))?;
+                // 元数据缓存写失败不应让整次安装失败（下次仍可重新拉取）。
+                let r=root.clone();let c=cancel.clone();
+                let _=tokio::task::spawn_blocking(move||downloads::write_bytes(&safe_metadata_path(&r,major)?,&metadata,&c)).await;
+                package
+            }
+            Err(error) => {
+                if cancel.check().is_err() || error.contains("取消") { return Err(error); }
+                // 官方 API 不可达时，允许用上一次成功拉取的元数据继续（包仍要过官方摘要校验）。
+                let r=root.clone();
+                let cached=tokio::task::spawn_blocking(move||read_cached_metadata_package(&r,major,os,arch))
+                    .await.map_err(|_|"Java 缓存读取任务异常结束")?;
+                match cached {
+                    Ok(package) => { meta_note = "（使用缓存的 Adoptium 元数据）"; package }
+                    Err(_) => return Err(format!(
+                        "元数据阶段：{error}；本机也没有可用的元数据缓存。请检查网络后重试，或在设置中手动指定 Java（{meta_url}）"
+                    )),
+                }
+            }
+        }
     };
     cancelled(&cancel)?;
     let r=root.clone();let name=package.name.clone();
@@ -625,32 +711,47 @@ async fn install_worker(app: tauri::AppHandle, root: PathBuf, snapshot: Value, m
             fs::copy(&cached,&a).map_err(|_|"无法复制本地 Java 归档缓存")?;cancelled(&c)
         }).await.map_err(|_|"Java 缓存复制任务异常结束")??;
     } else {
-        progress.emit("java","下载 Java JRE",0,package.size,2);
-        Client::new()?.package(&package,&archive,&cancel,&progress).await?;
+        // 上次失败时可能已完整下载过同一归档：校验通过就直接复用，避免重试重新下 40+ MB。
+        let r=root.clone();let p=package.clone();let c=cancel.clone();
+        let reused=tokio::task::spawn_blocking(move|| -> Result<Option<PathBuf>> {
+            let cached=safe_archive_path(&r,p.major,&p.name)?;
+            if !cached.is_file() { return Ok(None); }
+            if verify_package(&cached,&p,&c).is_err() { return Ok(None); }
+            Ok(Some(cached))
+        }).await.map_err(|_|"Java 归档缓存检查任务异常结束")??;
+        match reused {
+            Some(cached) => { fs::copy(&cached,&archive).map_err(|_|"无法复制 Java 归档缓存")?; }
+            None => {
+                progress.emit("java","下载 Java JRE",0,package.size,2);
+                Client::new()?.package(&package,&archive,&cancel,&progress).await
+                    .map_err(|error|format!("下载阶段：{error}{meta_note}"))?;
+            }
+        }
     }
     // 唯一 blocking owner 持有 Stage，直到校验、解包、探测、发布、存储及清理全部真实收尾。
     tokio::task::spawn_blocking(move||{
         let mut stage=stage;
-        verify_package(&archive,&package,&cancel)?;
+        verify_package(&archive,&package,&cancel).map_err(|error|format!("校验阶段：{error}"))?;
         if !local { cache_archive(&root,major,&package,&archive,&cancel)?; }
         cancelled(&cancel)?;
         let payload=stage.payload()?;
         progress.emit("java","安全解压 Java JRE",package.size,package.size,88);
-        archive::extract(&archive,&payload,&cancel)?;
+        archive::extract(&archive,&payload,&cancel).map_err(|error|format!("解压阶段：{error}"))?;
         cancelled(&cancel)?;
-        let java=binary::find_java(&payload,os,arch)?;
+        let java=binary::find_java(&payload,os,arch).map_err(|error|format!("解压阶段：{error}"))?;
         let java_rel=java.strip_prefix(&payload).map_err(|_|"Java 预检路径越界")?.to_owned();
-        let probe=crate::runtime::inspect_picked_java(&java).ok_or("Java JRE -version 探测失败")?;
-        if probe.get("major").and_then(Value::as_u64)!=Some(major) { return Err("Java JRE 探测主版本与请求不一致".into()); }
+        let probe=crate::runtime::inspect_picked_java(&java).ok_or("探测阶段：Java JRE -version 探测失败")?;
+        if probe.get("major").and_then(Value::as_u64)!=Some(major) { return Err("探测阶段：Java JRE 主版本与请求不一致".into()); }
         cancelled(&cancel)?;
-        let (_,final_java)=publish(&mut stage,&payload,&root,major,os,arch,&package.sha256,&java_rel)?;
-        let final_probe=crate::runtime::inspect_picked_java(&final_java).ok_or("Java 已安装，但发布后探测失败")?;
-        if final_probe.get("major").and_then(Value::as_u64)!=Some(major) { return Err("Java 已安装，但发布后主版本复核失败".into()); }
+        let (_,final_java)=publish(&mut stage,&payload,&root,major,os,arch,&package.sha256,&java_rel)
+            .map_err(|error|format!("发布阶段：{error}"))?;
+        let final_probe=crate::runtime::inspect_picked_java(&final_java).ok_or("探测阶段：Java 已安装，但发布后探测失败")?;
+        if final_probe.get("major").and_then(Value::as_u64)!=Some(major) { return Err("探测阶段：Java 已安装，但发布后主版本复核失败".into()); }
         if cancel.check().is_err() { return Err("Java 已安装，但收到取消信号，未改变全局 Java 选择".into()); }
         app.state::<crate::storage::Storage>().select_installed_java_for_backend(&snapshot,&final_java)
-            .map_err(|error|format!("Java 已安装，但设置未保存：{error}"))?;
+            .map_err(|error|format!("保存阶段：Java 已安装，但设置未保存：{error}"))?;
         stage.finish()?;
-        final_java.to_str().map(str::to_owned).ok_or_else(||"Java 已安装，但路径不是 Unicode".into())
+        final_java.to_str().map(str::to_owned).ok_or_else(||"保存阶段：Java 路径不是 Unicode".into())
     }).await.map_err(|_|"Java 安装文件任务异常结束；已发布运行时可能仍存在".to_owned())?
 }
 
@@ -681,11 +782,13 @@ async fn owned_install(app: tauri::AppHandle,root: PathBuf,snapshot: Value,major
     result
 }
 
-pub async fn call(app:&tauri::AppHandle,channel:&str,args:&[Value],settings:&Value,game_dir:&Path)->Result<Option<Value>> {
+pub async fn call(app:&tauri::AppHandle,channel:&str,args:&[Value],settings:&Value)->Result<Option<Value>> {
     if channel!="java:install" { return Ok(None); }
     desktop_only()?;target_platform()?;
     if args.len()!=1 { return Err("java:install 需要一个 Java 主版本整数参数".into()); }
-    let major=valid_major(&args[0])?;let root=downloads::operation_root(game_dir)?;
+    let major=valid_major(&args[0])?;
+    // 统一装到数据根 java/（便携版即 exe/HCMCL/java），不再依赖当前游戏目录。
+    let root=app.state::<crate::storage::Storage>().java_root()?;
     let registration=downloads::JobGuard::register(&root,&format!("java-{major}"))?;
     let cancel=registration.cancel();let active=ActiveInstall::register(cancel.clone())?;
     let _cancel_on_drop=CancelOnDrop(cancel);
@@ -762,6 +865,25 @@ mod tests {
         for url in ["http://github.com/a.zip","https://user:secret@github.com/a.zip","https://github.com:444/a.zip","https://evil.invalid/a.zip","https://release-assets.githubusercontent.com/a.zip#fragment"] {
             assert!(package_url(url,17,true).is_err());
         }
+    }
+    #[test]
+    fn mirrors_only_prefix_official_releases_over_credentials_free_https() {
+        let official="https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.1%2B12/OpenJDK21U-jre_x64_linux_hotspot_21.0.1_12.tar.gz";
+        let url=mirror_candidate("https://ghfast.top/",official).unwrap();
+        assert_eq!(url.host_str(),Some("ghfast.top"));
+        assert!(url.as_str().ends_with(official));
+        for prefix in ["http://ghfast.top/","https://user:pass@ghfast.top/","https://ghfast.top:8443/","https://ghfast.top/?token=1","https://ghfast.top/#fragment"] {
+            assert!(mirror_candidate(prefix,official).is_err(),"{prefix}");
+        }
+        let package=Package{major:21,name:"OpenJDK21U-jre_x64_linux_hotspot_21.0.1_12.tar.gz".into(),url:official.into(),
+            sha256:"a".repeat(64),size:1,os:"linux".into(),arch:"x64".into()};
+        let candidates=package_candidates(&package).unwrap();
+        assert_eq!(candidates[0].0,"官方");
+        assert_eq!(candidates[0].1.as_str(),official);
+        assert_eq!(candidates.len(),1+JAVA_MIRROR_PREFIXES.len());
+        // 非官方来源不会因为“镜像”开关被放行。
+        let foreign=Package{url:"https://example.invalid/adoptium/temurin21-binaries/releases/download/x/a.tar.gz".into(),..package};
+        assert!(package_candidates(&foreign).is_err());
     }
     #[test]
     fn local_cache_checks_real_sha_and_size_and_never_overwrites_conflict() {

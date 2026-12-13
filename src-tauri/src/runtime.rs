@@ -278,13 +278,24 @@ pub(crate) fn invalidate_java_cache_for_backend() {
     JAVA_CACHE_GENERATION.fetch_add(1, Ordering::AcqRel);
     if let Ok(mut cache) = JAVA_CACHE.get_or_init(|| Mutex::new(None)).lock() { *cache = None; }
 }
+/// Java 扫描根：数据根 `java/`（新位置）+ 各游戏目录 `java/`（旧位置）。
+/// 纯函数，便于验证便携版与旧安装都能被发现。
+fn java_scan_roots(dirs: &[(String, PathBuf)], java_root: &str) -> Vec<PathBuf> {
+    let mut scans = Vec::new();
+    let root = java_root.trim();
+    if !root.is_empty() { scans.push(PathBuf::from(root)); }
+    scans.extend(dirs.iter().map(|(_, path)| path.join("java")));
+    scans
+}
 fn detect_java(settings: &Value) -> Result<Vec<Value>> {
     if !native_game_supported() { return Err(MOBILE_JAVA_BOUNDARY.into()); }
     let generation = JAVA_CACHE_GENERATION.load(Ordering::Acquire);
-    let dirs = roots(settings)?; let key = format!("{:?}|{:?}|{:?}", dirs, std::env::var_os("JAVA_HOME"), std::env::var_os("PATH"));
+    let dirs = roots(settings)?;
+    let java_root = text(settings, "javaRootAbs");
+    let key = format!("{:?}|{}|{:?}|{:?}", dirs, java_root, std::env::var_os("JAVA_HOME"), std::env::var_os("PATH"));
     { let guard = JAVA_CACHE.get_or_init(|| Mutex::new(None)).lock().map_err(|_| "Java 缓存不可用")?; if let Some(c) = &*guard { if c.key == key && c.generation == generation && JAVA_CACHE_GENERATION.load(Ordering::Acquire) == generation && c.at.elapsed() < Duration::from_secs(30) { return Ok(c.list.clone()); } } }
     let mut candidates = BTreeSet::new(); if let Some(home) = std::env::var_os("JAVA_HOME") { candidates.insert(java_executable(Path::new(&home))); } if let Some(paths) = std::env::var_os("PATH") { for p in std::env::split_paths(&paths) { let java = p.join(if cfg!(windows) { "java.exe" } else { "java" }); if java.is_file() { candidates.insert(java); } } }
-    let mut scans = dirs.iter().map(|(_, p)| p.join("java")).collect::<Vec<_>>();
+    let mut scans = java_scan_roots(&dirs, java_root);
     if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) { scans.push(PathBuf::from(home).join(".jdks")); }
     #[cfg(windows)] for var in ["ProgramFiles", "ProgramFiles(x86)"] { if let Some(base) = std::env::var_os(var) { for vendor in ["Java", "Eclipse Adoptium", "Microsoft", "Zulu", "BellSoft", "Amazon Corretto"] { scans.push(PathBuf::from(&base).join(vendor)); } } }
     #[cfg(target_os = "linux")] { scans.push(PathBuf::from("/usr/lib/jvm")); scans.push(PathBuf::from("/opt/java")); }
@@ -1147,6 +1158,16 @@ pub async fn call(channel:&str,args:&[Value],settings:&Value,account:Option<&Val
 
 #[cfg(test)] mod tests{
     use super::*;
+    #[test]
+    fn java_scan_roots_put_data_root_first_and_keep_legacy_game_dir() {
+        let dirs = vec![("默认".to_string(), PathBuf::from("C:/mc")), ("alt".to_string(), PathBuf::from("D:/mc2"))];
+        assert_eq!(java_scan_roots(&dirs, "C:/data/java"), vec![
+            PathBuf::from("C:/data/java"), PathBuf::from("C:/mc").join("java"), PathBuf::from("D:/mc2").join("java"),
+        ]);
+        // 未提供派生根（旧前端 / 移动端）时仍只扫描游戏目录，不凭空制造路径。
+        assert_eq!(java_scan_roots(&dirs, "  "), vec![PathBuf::from("C:/mc").join("java"), PathBuf::from("D:/mc2").join("java")]);
+        assert!(java_scan_roots(&[], "").is_empty());
+    }
     #[test]
     fn hud_session_tracks_registered_process_completion_and_pid_reuse() {
         let slot=Mutex::new(None);

@@ -174,6 +174,7 @@ export function DeveloperSection(): JSX.Element {
             <Segmented
               value={dev.securityMode}
               onChange={(v) => void setDevSecurity(v)}
+              size="sm"
               options={[
                 { value: 'full', label: t('settings.dev.security.full') },
                 { value: 'warn', label: t('settings.dev.security.warn') },

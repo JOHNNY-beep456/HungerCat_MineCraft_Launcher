@@ -566,6 +566,40 @@ textarea.input {
 
 }
 
+/* --- 设置页控件刻度 ---
+   设置页左侧行标签是 13px，右侧控件却混着 36px 输入框 / 38px 按钮 / 约 40px 的分段控件，
+   字号与高度都不在同一档，行与行的视觉重心也对不齐。这里只收敛「盒状控件」：
+   统一 32px 高、13px 字，与行标签同档；开关保持 28px，靠行内垂直居中即可。
+   用 .settings-page 限定，避免改动其它页面既有的 36 / 38px 规格。
+
+   选择器前面必须带 `#root`：各皮肤的 `.input` 规则（如 Material 的 46px、GitHub 的 32px）
+   写在文件更后面且带 `:not()`，特异性到 (0,3,0)，只写 `.settings-page .input` 会被它们盖掉。
+   `#root .settings-page .input` 是 (1,2,0)，稳定压过皮肤规则，也不影响其它页面。
+   圆角留给皮肤令牌，这里不覆写。 */
+#root .settings-page .input {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+/* 带备注的两行下拉：放开固定高度后仍留在 32px 这一档，上下内边距对称 */
+#root .settings-page .input.select-2line {
+  height: auto;
+  min-height: 32px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+/* 多行输入沿用 .input 的 32px 档，只放开高度并补回垂直内边距 */
+#root .settings-page textarea.input {
+  height: auto;
+  min-height: 64px;
+  padding: 8px 10px;
+}
+#root .settings-page .btn {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
 /* --- 带前置图标的输入框 ---
    图标绝对定位在左内边距里（left-3、15px 宽，占 12~27px），占位文字必须让开 36px。
    不能只靠 Tailwind 的 pl-9：各皮肤的 `.input` 规则都是**未分层**的，

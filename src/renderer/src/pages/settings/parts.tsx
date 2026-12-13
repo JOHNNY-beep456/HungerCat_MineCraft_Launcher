@@ -7,7 +7,9 @@ export function Section({ title, icon, children }: { title: string; icon: string
     <div className="glass rounded-[26px] p-5">
       <div className="mb-3 flex items-center gap-2">
         <Icon name={icon} size={17} className="opacity-70" />
-        <span className="title">{title}</span>
+        {/* 字号阶梯：页标题 28px（.display）→ 板块标题 17px → 行标签 13px → 说明 12px（.caption）。
+            原先这里用 .title（20px），与 13px 的行标签差得太多，整页读起来层级断层。 */}
+        <span className="text-[17px] font-semibold leading-tight tracking-[-0.01em]">{title}</span>
       </div>
       <div className="space-y-3">{children}</div>
     </div>
@@ -30,7 +32,8 @@ export function Row({
   return (
     <div className={`flex items-center justify-between gap-4 ${className ?? ''}`}>
       <div className="min-w-0">
-        <span className="text-[13px] opacity-80">{label}</span>
+        {/* 行标签固定 13px，与右侧 32px / 13px 的盒状控件同档，行内重心一致 */}
+        <span className="block text-[13px] leading-5 opacity-80">{label}</span>
         {desc && <div className="caption mt-0.5 opacity-70">{desc}</div>}
       </div>
       {children}
@@ -51,7 +54,7 @@ export function Row({
 export function SubHeading({ title }: { title: string }): JSX.Element {
   return (
     <div className="flex items-center gap-2 pt-1">
-      <span className="text-[13px] font-semibold opacity-90">{title}</span>
+      <span className="text-[14px] font-semibold opacity-90">{title}</span>
       <span className="h-px flex-1" style={{ background: 'var(--fill-secondary-hover)' }} />
     </div>
   )

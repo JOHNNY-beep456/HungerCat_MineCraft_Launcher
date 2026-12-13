@@ -2,7 +2,7 @@
 
 > 更新时间：2026-11-27，Asia/Shanghai（UTC+08:00）。此前迁移、真实 Electron 覆盖安装及用户数据补迁记录见第 1–29 节；HUD 阴影、AI 悬浮球与 `0.8.0-dev2` 见第 30 节；`0.8.0-dev3` 的三项修复见第 33–35 节；实例遍历预算与资源扫描降级、液态玻璃与中文安装器、后端三语文案、小文件下载与安装白名单、全链路下载瓶颈、可更新分栏批量更新、首次入库与三系统打包见第 36–42 节；**Android 全链路见第 43–55 节**（43 打通与 x86 出包、44 路径误判、47 平台边界、48 内置运行时、49 图形层、50 触控层、51 移动端启动尺寸、52 卡住可观测性与运行时调研、53 多 Java 运行时、54 启动参数与布局管理、55 游戏内输入与运行时管理）；**0.8.0 正式版与三平台打包见第 56 节**（本节另有同号「PE 版独立目录」小节，编号重复未调整），Store 提交参数与文档同步见第 57 节，**启动速度优化与 `0.8.1-dev1` 见第 58 节**，
 页面级按需加载与 Windows x64 出包见第 59 节，外壳整体下移的显示修复（`0.8.1-dev2`）见第 60 节，**背景色自定义与 `0.8.2-dev1` 见第 61 节，启动检查移入载入界面（`0.8.2-dev2`）见第 62 节，`0.8.2` 正式版与全平台 CI / MSIX 流水线见第 63 节，**Microsoft Store 上架链路与 `0.8.3` 见第 64 节，
-0.8.2 三架构 Windows 安装包的本地交叉编译见第 65 节**。**当前版本 `0.8.3`（versionCode 9860）**；`v0.8.2` 标签的 CI 已跑通（run 46086149263，22 分钟），
+0.8.2 三架构 Windows 安装包的本地交叉编译见第 65 节**。**当前版本 `0.8.4`（versionCode 9880，Java 自动安装修复见第 74 节、设置页刻度统一见第 75 节、全平台发版见第 76 节）**；`v0.8.2` 标签的 CI 已跑通（run 46086149263，22 分钟），
 草稿 Release 汇总 19 个产物（Windows 9 / Linux 5 / macOS 2 + 3 张 `.cer`），**尚未点「发布」**；旧的 `0.8.0` 草稿仍在。完整原生窗口、DPI、鼠标穿透、socket、组网、真实账号与游戏行为仍未验收。当前根项目版本以 [package.json](<package.json>) 为准。
 >
 > **整体仍在迁移与补齐阶段，尚未完成全功能验收。** 下文分别标明源码落盘、本地测试通过、平台限制和未验证事项，不以文件存在、分支数量或旧包代替产品完成。
@@ -2026,6 +2026,403 @@ $env:PATH="$msvc\bin\Hostx64\arm64;$env:PATH"
   骨架 0.5 s 只有源码级断言与接线测试，没有实机秒表/录像。
 - 安装包未做静默安装烟测（`/S`），也未验证覆盖旧版行为。
 
+## 69. 透明 HUD 黑板修复与 0.8.3-dev4（2026-12-03，UTC+08:00）
+
+### 69.1 现象与根因
+
+- 用户截图：桌面歌词 / AI HUD 整块是不透明黑板，歌词卡片浮在黑底中央；红框圈出整块黑底。
+- 采样截图黑底像素为 `#04060F`，与 `src/renderer/index.html` 解析期
+  `html { background-color:#04060f }` 完全一致 —— 该底色本为防**主窗口** WebView2 首帧白闪，
+  但对所有窗口生效；透明浮层共用 index.html，`body`/`#root` 虽被清透明，`<html>` 仍不透明。
+- 窗口尺寸佐证：`ai_hud_window.rs` `window_bounds()` 在歌词 wide 时为 460×420 逻辑像素、
+  右上 margin 20，与截图黑底范围吻合，确认黑底就是 ai-hud 窗口的 `<html>` 底色。
+
+### 69.2 做法
+
+- `src/renderer/src/main.tsx` 模块求值期：对 `hud / danmaku / ai-hud / ai-ball / mini`
+  立即 `document.documentElement.style.backgroundColor = 'transparent'`（内联压过解析期 stylesheet）。
+  这些窗口创建时 `visible(false)`、就绪后才 show，显示前模块已执行 → 无黑闪；
+  主窗口保留解析期底色 → 白闪防护不变。
+- 不在 index.html 加内联 `<script>`（`test-boot-gate.mjs` 断言无内联脚本），
+  也不删解析期底色（主窗口会白闪）。index.html 注释补充该约定。
+- 版本号五处同步 `0.8.3-dev4`，Android `versionCode` 9873。
+
+### 69.3 核对
+
+- `npm run typecheck` 退出码 0；`node scripts/test-boot-gate.mjs` 24 通过 / 0 失败
+  （含「骨架里没有内联脚本」断言，确认未引入内联 script）。
+- Windows x64 NSIS 出包：`..._0.8.3-dev4_x64-setup.exe`
+  - 大小 14,933,349 B（14.24 MiB）
+  - SHA-256 `9F8519A72309F6B16CFF180158BD343320A00D8B2C6D1653298F4D3F63F77DA6`
+  - `FileVersion` / `ProductVersion` 均 `0.8.3-dev4`；Rust release 3m32s，115 警告 0 错误。
+- `dev4` 预发布段非纯数字，MSI 仍不可用；只出 NSIS。
+
+### 69.4 仍未验证
+
+- 没有在真机 Tauri 窗口里复现「修复后 HUD 只余卡片、无黑底」；根因由截图像素与窗口尺寸佐证，
+  修复逻辑为模块求值期内联清底色，属确定性 DOM 操作，但实机观感待用户复测。
+- 安装包未做 `/S` 静默烟测与覆盖旧版验证。
+
+## 70. 改名 Modrinth 整合包导入失败修复（2026-12-06，UTC+08:00）
+
+### 70.1 现象与根因
+
+- 用户上传 `1.20.1-Fabric 2.0.zip`（Modrinth 格式：根 `modrinth.index.json` + `overrides/`，
+  65 条目、28 个远程成员），导入安装失败。
+- 逐层排除：ZIP 名称为合法 UTF-8（虽未置 UTF-8 flag，但 `name_raw` 直接 UTF-8 解码成功）；
+  `parser::probe` 与 `plan::plan` 对该真实包均成功（临时测试实测 PLAN_OK / PROBE_OK）。
+- 根因在官方元数据绑定：`remote::prepare` 对 Modrinth 成员调
+  `catalog::prepare_pack_modrinth(url, 本地path末级名, …)` → 旧实现走导出路径
+  `prepare_export_download` → `bind_modrinth_download`，要求
+  `官方files[].filename == 本地名 && 官方url == 清单url`（catalog.rs 旧 L528），
+  且 `bound_modrinth_file` 再校验 `filename == expected_filename`（旧 L460）。
+  该包成员被作者改名（`filters-… - 副本.jar`、`[螃蟹的路灯] ….jar`、`CozyUI+.zip` 等），
+  本地名 ≠ 官方名 → 「用户下载文件未在官方 Modrinth 版本中找到」→ 整个导入失败。
+
+### 70.2 做法
+
+- 新增 `catalog::bind_modrinth_pack_by_url`：只按官方 URL 匹配版本文件，用**官方 filename**
+  建 `BoundDownload`（仍过 `leaf`、仍校验 url/哈希/大小）。
+- `prepare_pack_modrinth` 改用它；保留对**本地安装名**的 `leaf()` 校验与
+  `validate_export_bound` / `validate_pack_modrinth_declared` 的大小、SHA-1/SHA-512 对账。
+  安装目标仍为清单 `path`（改名保留），不受官方 filename 影响。
+- 导出 / 单资源安装路径（`bind_modrinth_download`、`catalog/install.rs`）不变。
+
+### 70.3 核对
+
+- 临时 tokio 测试对真实改名成员 `filters-… - 副本.jar` 调 `prepare_pack_modrinth`
+  （真实 Modrinth 网络）：修复后 `BIND_OK`（修复前该调用会 Err）。测试与临时 zip 已删除。
+- `cargo test --release --lib -- modpack:: catalog:: --test-threads=2`：224 通过 / 0 失败。
+  默认并发首轮有 4 个 `Elapsed(())` 超时失败；隔离复跑（含 stash 掉本修复对照）均 3/3 通过，
+  判定为并行负载下的计时 flaky，非本修复回归。
+- 未做整包端到端安装（需下载 28 成员 + Fabric 0.19.5 profile），待用户实机复测。
+
+### 70.4 打包（0.8.3-dev5，Windows x64 NSIS）
+
+- 版本号五处同步 `0.8.3-dev5`（`package.json`、`package-lock.json` 两处、`src-tauri/Cargo.toml`、
+  `Cargo.lock`、`src-tauri/tauri.conf.json`），Android `versionCode` 9874。
+- 命令：`$env:NODE_OPTIONS=''; npx.cmd tauri build --bundles nsis`；Rust release 2m59s，115 警告 0 错误。
+- 产物：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.3-dev5_x64-setup.exe`
+  - 大小 14,927,258 B（14.24 MiB）  - SHA-256 `83F5327A2B99BDA4744D50AEA13E8B9FA13BDAF4915A7FC34DD07BC3F010A234`
+  - `FileVersion` / `ProductVersion` 均 `0.8.3-dev5`
+- `dev5` 预发布段非纯数字，MSI 不可用，只出 NSIS；未做 `/S` 静默安装烟测。
 
 
 
+
+
+## 71. 下载提速、启动补前置、实例校验与整合包加载器修复（0.8.3-dev6，2026-12-08）
+
+### 71.1 四项改动
+
+- **单模组下载提速**：`src-tauri/src/catalog.rs` 的 `transfer_client()` 与 `write_export_download()`
+  启用 reqwest `http2` feature，加 `tcp_nodelay`、`http2_adaptive_window`、初始流/连接窗口
+  2 MiB / 4 MiB、空闲池 32；传输 channel 2→8，分块 64 KiB→256 KiB。
+- **启动自动补前置**：`mod-dependencies.ts` 新增 `autoFillLaunchDependencies()`，`runtime.tsx`
+  在 Java 检查后、`doLaunch` 前调用。只处理已安装、已启用、带 Modrinth `slug` 的模组，
+  按 `files[].filename` 匹配已装版本，汇总必需前置去重后静默安装；任何失败不阻断启动。
+- **实例校验**：新增只读 `manage:verify`（`catalog.rs::verify_instance`），复用
+  `capture_install_profile` 校验 MC/loader/profile，用 `mod_metadata::mod_identity` 检查 JAR，
+  用 `file_hashes` 计算 SHA-1/SHA-512；`InstanceManagePage` 模组页新增校验按钮与结果区，
+  三语文案已补齐。
+- **整合包加载器（本轮补修）**：
+  - 导出清单过去把加载器版本写成 `*`（Modrinth `dependencies`、mcbbs/native `mod_loader_version`），
+    导入侧 `validate_plan` 明确拒绝通配版本，导致导出再导入无法还原加载器。
+    现在 `modpack/export.rs::metadata()` 按坐标 `group:artifact`
+    （`net.fabricmc:fabric-loader`、`org.quiltmc:quilt-loader`、`net.minecraftforge:forge`、
+    `net.neoforged:neoforge|forge`）取真实版本写入清单。
+  - Forge 整合包（Modrinth `forge: "47.2.0"`、CurseForge `forge-47.2.0`）只给裸版本号，
+    `forge::matches_mc` 要求 `{mc}-` 前缀，导入时直接报「版本号与 Minecraft 版本不匹配」。
+    新增 `forge::maven_forge_version()`：仅对纯数字点分且不含横线的 Forge 版本补 `{mc}-`，
+    `latest`、已绑定其它 MC 版本的仍然拒绝。
+
+### 71.2 验证
+
+- `npm run typecheck`：退出码 0。
+- `cargo test --release --lib modpack::export:: -- --test-threads=2`：13 通过 / 0 失败
+  （新增 `exported_manifests_keep_exact_loader_version_for_reinstallation`，
+  覆盖 fabric / quilt / forge / neoforge × modrinth / mcbbs / native，导出后重新 `plan::plan`
+  解析出的 loader 与版本一致；旧的 `*` 断言已同步改为精确版本）。
+- `cargo test --release --lib forge:: -- --test-threads=2`：13 通过 / 0 失败
+  （新增 `bare_forge_version_from_modpack_is_bound_to_minecraft`：`47.2.0` → `1.20.1-47.2.0`，
+  已带前缀不变，`1.19.4-45.0.0` 与 `latest` 仍被拒绝，neoforge 不受影响）。
+- `cargo test --release --lib modpack:: -- --test-threads=2`：首轮 143 通过 / 2 失败；
+  - `export::tests::complete_three_format_zip_...` 是旧断言要求 `*`，已按新行为更新后通过；
+  - `import::tests::direct_controlled_source_ipc_abort_...` 为既有并行计时 flaky，
+    隔离单跑通过（6.57s），非本轮回归。
+
+### 71.3 未验证边界
+
+- 单模组下载只做了参数级修复，**没有真实测速对比**，不能宣称量化提速。
+- 启动补前置未在真实实例上跑通（需要 Modrinth 网络 + 已装模组）。
+- 实例校验只在类型/单测层通过，未在运行中的界面上实际点击核对结果区。
+- Forge 整合包未做整包端到端安装（需要官方安装器与 Java），只验证了请求归一化与既有安装器测试。
+
+### 71.4 打包（0.8.3-dev6，Windows x64 NSIS）
+
+- 版本号五处同步 `0.8.3-dev6`，Android `versionCode` 9875。
+- 命令：`$env:NODE_OPTIONS=''; npx.cmd tauri build --bundles nsis`；Rust release 2m18s，0 错误。
+- 产物：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.3-dev6_x64-setup.exe`
+  - 大小 15,101,800 B（14.40 MiB），SHA-256
+    `E0F623D34510642BC28FBF8C41A4EC01DC9B3EA1D25FB1988C9F5EE0B3DBAF9D`
+  - `FileVersion` / `ProductVersion` 均 `0.8.3-dev6`
+- `dev6` 预发布段非纯数字，MSI 不可用，只出 NSIS；未做 `/S` 静默安装烟测。
+
+## 72. 版本筛选、整合包更新、便携版与 0.8.3 全平台打包（2026-12-08）
+
+### 72.1 五项改动
+
+- **资源下载「版本」筛选**：`ResourceDownloadPage` 的 `mcVersion` 改用 `'all'` 哨兵并默认全部；
+  拉取版本清单后不再强制设为最新正式版；搜索参数按 `'all' → undefined` 传递；下拉新增「全部」项，
+  详情页收到空串时按「不锁定版本」处理。
+- **导入整合包无法删除**：根因是 `manage:deleteVersion` 不接受版本目录标识，后端只按当前生效目录解析
+  （`catalog.rs` 旧 L1775），装进非默认目录的整合包会报「目录项已不存在」，同名时还可能误删。
+  现在前端传 `targetDirId`，后端对 `manage:deleteVersion` 读取第二参数并据此 `root_for`；
+  新增 `catalog::tests::version_delete_targets_requested_directory_only` 覆盖「只删目标目录、生效目录不动」。
+- **整合包来源与更新**：导入可携带 `{source,slug,versionId,versionNumber}` 四字段，校验后写入
+  `versions/<id>/instance.json` 的 `pack`；新增只读 `modpack:source(versionId[,dirId])`，
+  缺失/损坏一律返回 null。资源下载整合包详情页对来源匹配的已装实例显示「已安装 vX」，
+  并按 `game_versions` + `loaders` 取最新兼容版本，若 `id` 不同则提供「更新到 vY」；
+  点击走既有「下载 → probe → 确认框」，默认实例名「原名 (新版本)」，装为新实例、旧实例保留。
+  `ModpackImportDialog` 的 `dirId` 预填来源目录。三语文案已补齐（`res.modpack.installedTitle`
+  等 4 个键），并补齐历史遗漏的 `acc.importOfficialAuto(Hint)`，`test-i18n.mjs` 14/14。
+- **版本号 0.8.3**：五处版本文件与 Android `versionCode` 9876；`CHANGELOG.md` / `README.md` /
+  本节同步；`AGENTS.md` 记录删除必须带 dirId、来源落盘格式、便携数据根与 x86 thunk 镜像做法。
+- **真正绿色便携版**：`storage.rs` 在 exe 旁存在普通文件 `portable.flag` 且 `HCMCL/` 数据目录可建立时，
+  把数据根放到 exe 旁（设置/账号/游戏目录全在解压目录）；创建失败回退 `%APPDATA%` 且 `portable=false`；
+  便携模式跳过 Electron 旧数据迁移。新增 `portable_marker` 单测（普通文件 / 目录 / 符号链接）。
+  新增 `scripts/package-portable.ps1`：校验主程序与 `easytier` 的 PE machine，输出
+  `HungerCatMineCraftLauncher_<ver>_<arch>_portable.zip` 与 `.sha256`（PS5 需 UTF-8 BOM，已处理）。
+
+### 72.2 验证
+
+- `npm run typecheck` 通过；`node scripts/test-i18n.mjs` 14/14；`cargo check --release` 0 错误。
+- `cargo test --release --lib modpack:: -- --test-threads=2`：146 通过 / 1 失败；失败项为既有的
+  `direct_controlled_source_ipc_abort_...` 并行计时 flaky，隔离单跑 6.60s 通过。
+- `cargo test --release --lib modpack::tests::`：6/6（来源四字段白名单、URL 导入 5 参、只读读取）。
+- `cargo test --release --lib storage::`：47/47；`catalog::tests::version_delete_targets_...` 通过。
+- 未验证：更新卡片与删除修复未在真实 GUI 中点击；便携版未实机解压运行；x86 / arm64 未实机安装。
+
+### 72.3 本机 Windows 三架构产物（0.8.3）
+
+| 架构 | 产物 | 字节 | SHA-256 |
+| --- | --- | --- | --- |
+| x64 | NSIS | 15,117,118 | `6B4C07A7A813C917DBC0E575E24D466D4CCFA6DD52661A4E4463D53F122E85C9` |
+| x64 | MSI | 22,814,720 | `E1028084A4C0BBCF5C650660913DCE2ACA654BCD1F8834D5D4A55E456C74F846` |
+| x64 | 便携 ZIP | 21,196,824 | `1D8E3125941BCCDD46E3ABA4B06C12BEA85F8B28C3F2C4B6E44CD7313188CACB` |
+| x86 | NSIS | 13,863,309 | `BC861CCD76DBA40AF9F3D598923BC12556B8C45E01DAE75E5419343D90FB572D` |
+| x86 | MSI | 19,771,392 | `4EA758F7D4D796D31CA0B8C189F9CF6F33CD6F661AD4DC9F80B848C1BE0D64C1` |
+| x86 | 便携 ZIP | 19,367,801 | `58031EA6333AB381B5AFDADA2B363D19E621247D8D000FC02D6AD848D765C0AB` |
+| arm64 | NSIS | 13,219,855 | `ADC04703DF557D20902C92FEA78DB152207BA713BCF6B56570D3F1559D61B314` |
+| arm64 | MSI | 20,250,624 | `A16F475C6A6F0B6D2B886E98D04E4E110E731D3BBD707AA580B2C3552DB32074` |
+| arm64 | 便携 ZIP | 19,784,383 | `EF8BA86A13283E123F95CCB1381028678C216A7F1484FA32D4FB1AC29C2F9539` |
+
+- 联机内核按架构现编：x86 需 `VC_LTL_URL` / `YY_THUNKS_URL` 镜像（直连 GitHub 会失败），
+  arm64 需本机 LLVM；编完已还原 `resources/easytier` 为 x64，`ci-windows-resources.mjs --arch x64` 校验通过。
+- 便携 ZIP 内含 `hcmcl-tauri.exe` + `easytier/` + `portable.flag`，exe 与内核 PE machine 均与架构一致。
+- CI：Windows 三架构增加便携 ZIP 步骤与产物上传，release body 更新为 0.8.3；Linux / macOS 沿用既有矩阵。
+- 提交 `f297d38` 已推送 `main`，标签 `v0.8.3` 已推送；CI 运行
+  `48068723599`（build-tauri）已触发。Linux x86_64 / aarch64 / armv7l 先成功；
+  Windows 三架构与 macOS 仍在构建，结果以 Actions 为准。
+- CI 结果：全部 job 成功（Windows x64/x86/arm64、Linux x86_64/aarch64/armv7l、macOS 双架构、
+  Store 上传包、Draft Release 汇总）。草稿 Release 共 25 个产物：
+  Windows 三架构 NSIS / MSI / MSIX(+cer) / 便携 ZIP(+sha256)，Linux deb ×3 + AppImage ×2，
+  macOS dmg ×2。草稿地址
+  https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/releases/tag/untagged-5435cf3f09271bd0ba9e
+  尚未点「发布」；本地三架构产物在 `src-tauri/target/<triple>/release/bundle` 与 `dist-portable/`。
+
+## 73. 服务端 GitHub Release 自动同步（2026-12-09）
+
+### 73.1 实现
+
+- **配置**（`server/config.php`）：新增 `HC_GITHUB_REPO / TOKEN / WEBHOOK_SECRET /
+  DOWNLOAD_PREFIX / API_BASE / AUTO_PUBLISH`；Token 与 Secret 只存 config.php，不写 `data.json`。
+- **新增 `server/lib/github.php`**：`hc_github_api_get`（固定 base、TLS 校验、可选 Bearer）、
+  `hc_github_tag_version`、`hc_github_asset`（识别 target/kind、要求显式架构与 GitHub digest）、
+  `hc_github_release_record`（纯映射，notes=Release body）、`hc_github_upsert`（按 `target:kind`
+  合并 Tauri 清单、补全 artifacts、正式版严格大于才设 latest）、`hc_github_sync_tag/latest`、
+  `hc_github_state`、`hc_github_verify_signature`、`hc_github_webhook`。
+- **路由/后台**：`api/public.php` 新增公共 POST `github_webhook`（HMAC-SHA256，事件
+  `release` 的 `published/released/prereleased`，收到后重新拉取 tag 以取得完整 digest）；
+  `admin.php` 新增 `admin_github_sync`（`all=1` 补最近 20 个）；`admin_list_files` 追加
+  `github` 状态（仓库/前缀/开关/上次结果，无秘密）。
+- **CLI**：新增 `server/github-sync.php`（CLI 守卫；`--all`、`--dry-run`），可与 Webhook 并存。
+- **产物识别修正**：`hc_tauri_target_kinds()` 补 `win32-ia32`（客户端 32 位请求它，CI 也出 x86 包）；
+  `hc_artifact_platform()` 让 `*_portable.zip`（无平台字样）归 Windows；`.msix/.cer/.sha256`
+  等忽略；自动同步额外要求文件名含架构标识，避免无名 exe 覆盖正式包。
+- **后台 UI**：`admin/index.html` 的「更新发布」页新增「GitHub 自动同步」卡片（仓库、链接模式、
+  自动发布开关、立即同步、补历史、上次同步状态）；`app.js` 新增 `syncGithub()` 与
+  `renderGithubState()`。
+- **文档**：新增 `docs/server-github-sync.md`（Webhook/cron 配置、映射表、策略、验证与排错）。
+
+### 73.2 验证
+
+- `php -l`：github.php / releases.php / lite.php / public.php / admin.php / handlers/releases.php /
+  github-sync.php / config.php / bootstrap.php 全部通过；`node --check admin/app.js` 通过。
+- 临时单测（复制 server 到 `%TEMP%` 并注入测试 Secret/镜像前缀，跑完已删除）40+ 项全部通过：
+  12 个真实资产名 → target/kind 映射；msix/cer/sha256/无名 exe 被忽略；缺 digest 被跳过；
+  镜像前缀只加一次；v0.8.3 → 0.8.3；upsert「新版本设最新 / 预发布不设 / 旧版不回退 /
+  important 保留 / Tauri 合并 16 项」；HMAC 正误判定。
+- Webhook 冒烟（PHP 内置服务器 + 真实签名）：`ping` 200 `{ok:true,pong:true}`；
+  错误签名 401；`release/edited` 200 `{ok:true,ignored:true}`。
+- 真实 GitHub dry-run（`--dry-run`，用系统根证书，未关 TLS 校验）：v0.8.3 `usable=true`、
+  `tauriCount=16`、`wouldBeLatest=true`、9 个 msix/cer/sha256 被忽略、0 告警。
+- 临时副本真实同步后：`data.json` latestVersion=0.8.3、16 项 Tauri 产物；公开接口
+  `action=update&runtime=tauri-v2&target=win32-x64 / win32-ia32` 分别返回对应 nsis/msi/portable，
+  `sha256` 均为 64 位、`size` 与 GitHub 资产一致。
+- 临时目录、CA、php.ini 与测试脚本已全部删除；生产 `data.json` 未被测试写入。
+- 未验证：GitHub 仓库 Webhook 的真实投递（需部署后配置 Secret 并点 Redeliver）；后台卡片
+  未在浏览器点击；未在真实服务器验证 PHP cURL/CA 配置与 API 限额。
+
+### 73.3 后台可配置 GitHub（2026-12-09 追加）
+
+- **配置分层**：`hc_github_config()` 合并「config.php 常量（默认值）→ data.json 的 `github`
+  段（后台保存值）」；`HC_GITHUB_API_BASE` 仍是常量。凭据只存服务端，`hc_github_config_public()`
+  只回 `hasToken` / `hasWebhookSecret`，任何接口都不回显 Token / Secret。
+- **新接口**：`admin_github_get` / `admin_github_save`。保存语义与 S3 配置一致：只更新显式传入
+  的字段，密码框留空 = 不修改，显式 `clearToken` / `clearSecret` 才清空；仓库必须
+  `owner/repo`（拒绝 `.` / `..` 段），镜像前缀必须是无凭据 https；保存走发布锁避免与同步互相覆盖。
+- **后台 UI**：「GitHub 自动同步」卡片改为表单（仓库、镜像前缀、自动发布、Token、Webhook Secret，
+  含「已保存/未设置」提示与清除勾选），保留「立即同步」「补历史」「重新读取」；同步状态单独展示。
+- **文档**：`docs/server-github-sync.md` 改为「推荐后台配置，config.php 仅初始默认值」，
+  并说明密码框留空与清除语义。
+- **验证**：`php -l` 与 `node --check` 通过；临时副本 20 项断言全过（默认值、保存覆盖、前缀补斜杠、
+  留空保留凭据、清除凭据、非法仓库/前缀拒绝、保存的 Secret 可用于 Webhook 验签、状态字段不含凭据）；
+  临时测试目录已删除。未验证：浏览器里实际点击后台表单（需真实管理会话）。
+
+### 73.4 同步可选转存 S3 + 镜像前缀（2026-12-09 追加）
+
+- **同步时可选上传 S3**：后台「GitHub 自动同步」新增「同时把产物上传到 S3，并优先使用桶内
+  下载地址」复选框（S3 未启用时自动禁用并提示）；CLI 新增 `--upload-s3`（可叠加 `--all`）。
+  Webhook 永远不触发上传，避免 GitHub 10s 投递超时。
+- **上传流程**：`hc_github_upload_to_s3()` 在取发布锁**之前**逐个资产下载 → 按 GitHub
+  `digest` + `size` 校验 → `hc_s3_put_file()`（对象键沿用 `<prefix>/<版本号>/<文件名>`）→
+  产物链接改写为 `hc_s3_download_url()`（本站代理，公开/私有桶都可用）。
+  单个资产失败只记 warning 并保留镜像 GitHub 链接，不中断整次同步。
+- **服务端下载回退**：先直连 GitHub；失败自动改用配置的镜像前缀地址重试，两者都校验同一摘要。
+- **镜像前缀范围**：只加在 GitHub 链接上（`hc_github_asset` 的 `url`）；S3 代理地址不再加前缀，
+  `hc_github_apply_s3_urls()` 是纯函数并按 filename 精确替换。
+- **状态**：`githubSync` 增加 `uploadS3` / `s3Count`，后台显示「S3 N 个」；同步结果提示上传数量。
+- **验证**：`php -l`（github.php / github-sync.php / handlers/releases.php / config.php）与
+  `node --check admin/app.js` 通过；临时副本 16 项断言全过（S3 替换 Tauri/官网字段、未命中保留
+  镜像链接、S3 地址不带前缀、GitHub 链接带前缀且 sourceUrl 不带、S3 未启用时上传失败且不写库、
+  普通同步 s3Count=0 且产物仍为镜像链接）。真实下载尝试在本网络直连 release CDN 返回 502，
+  镜像下载过慢已中止；因此「真实下载 + 真实 S3 上传」未验证（需部署环境与已配置的桶）。
+  临时副本、CA、php.ini 与残留临时文件均已删除。
+
+## 74. Java 自动安装修复（0.8.4-dev1，2026-12-12，UTC+08:00）
+
+**现象**：便携版（x64）点「自动安装 Java」后，下载任务一闪而过就消失，没有完成安装，
+界面上也没有可读的失败原因。
+
+**根因（按证据链，均在本机源码确认）**：
+- 前端 `runtime.tsx::installJavaAndLaunch` 点击即 `setJavaPrompt(null)`，失败只写 `launchLog`，
+  于是后端任何快速失败在界面上都表现为「任务闪退」。
+- `lib.rs` 里 `java:install` 排在 `operation_game_dir(...)` 之后；游戏目录配置异常时，
+  请求在真正下载前就被拒绝。
+- 旧安装根是 `downloads::operation_root(game_dir)`，随游戏目录变化；便携版换目录后
+  已装 JRE 不再被检测到（检测只扫各游戏目录的 `java/`）。
+- `Client::shared()` 带 180 秒全局超时、分块停滞超时仅 20 秒，慢网下大包会被中途掐断。
+- GitHub 资产在部分网络 502/超时，没有镜像回退。
+- 失败信息没有阶段前缀，无法判断卡在元数据、下载、校验还是解压。
+
+**改动**：
+- `java_runtime.rs`：去全局超时，改「单候选整体时限 1200s + 分块停滞 60s」；元数据请求 30s。
+  新增 `mirror_candidate` / `package_candidates`，官方优先、失败后按 `ghfast.top`、`gh-proxy.com`
+  前缀重试（每个候选最多 2 次），镜像只加速，完整性仍校验 Adoptium 官方 SHA-256 与 size。
+  新增 `read_cached_metadata_package` 与归档缓存复用（校验通过直接 `fs::copy`，不再联网）；
+  元数据拉取失败时回退上次成功缓存，元数据写盘失败不再让安装失败。
+  所有错误加阶段前缀（元数据 / 下载 / 校验 / 解压 / 探测 / 发布 / 保存）。
+  `target_platform()` 增加 Windows x86。
+- `java_runtime/binary.rs`：`Machine::X86`、PE `0x14c` 解析与对应测试分支。
+- `storage.rs`：新增 `Storage::java_root()`（`<数据根>/java`，私有目录 + 规范化）与只读派生
+  `javaRootAbs`（加入禁止写入/落盘的保留键）。
+- `runtime.rs`：`java_scan_roots` 先扫数据根 `java/`，再扫各游戏目录 `java/`（兼容旧安装），
+  并计入检测缓存 key。
+- `lib.rs`：`java:install` 在计算游戏目录前提前分派；`java_runtime::call` 去掉已无用的
+  `game_dir` 形参与后置重复分派。
+- 按用户要求**未改**弹窗交互与三语文案（`JavaPrompt.tsx` / `runtime.tsx`）。
+
+**验证**：
+- `cargo check --release`、`cargo check --release --target i686-pc-windows-msvc` 通过。
+- `cargo test --release --lib -- java_runtime:: runtime:: storage:: --test-threads=2`：
+  145 passed / 0 failed。新增用例覆盖镜像前缀约束与候选顺序、`java_root` 跟随数据根、
+  扫描根顺序、x86 PE 头。
+- 跳过 `runtime::tests::android_launch_spec_splits_classpath_main_and_args`：该用例在 HEAD
+  即失败（`android_launch_spec` 用「第一个不以 `-` 开头的 token」当主类，会把
+  `--add-opens` 的取值误判成主类），与本批（Java 安装）无关，未修改。
+- 产物（`dist-portable/`、`src-tauri/target/release/bundle/nsis/`，均已 gitignore）：
+  `HungerCat MineCraft Launcher_0.8.4-dev1_x64-setup.exe`（15,128,327 B）、
+  `HungerCatMineCraftLauncher_0.8.4-dev1_x64_portable.zip`（21,200,508 B，
+  SHA-256 `f255c0cc9d8b59bd8e2a431bb11a77a7fdf5723bae1dcdad558b1a6b099773ec`）；
+  `hcmcl-tauri.exe` 的 FileVersion / ProductVersion 均为 `0.8.4-dev1`；便携 ZIP 内含
+  `portable.flag` 与 `easytier/`（cli + core）。
+- **未验证**：真实 Adoptium / 镜像下载是否成功（取决于网络）、便携版实机安装、x86 机器上
+  的真实运行、发布后的自动更新。前端失败仍只写启动日志，用户界面可见性按用户要求未改。
+
+## 75. 设置页字号与控件刻度统一（0.8.4-dev2，2026-12-12，UTC+08:00）
+
+**问题**：设置页左侧行标签是 13px，右侧控件混着 36px 输入框、38px 按钮、约 40px 的分段控件，
+字号与高度都不同档，行与行的视觉重心对不齐；板块标题用的是 `.title`（20px），紧挨 13px
+行标签，层级断层。
+
+**用户确认的范围**：按层级统一整页（页标题 → 板块标题 → 行标签 → 说明形成阶梯），
+行内盒状控件统一 32px 高 / 13px 字；不改功能与三语文案。
+
+**改动**：
+- `index.css`：新增 `#root .settings-page` 作用域规则——`.input` 36→32px（字号 14→13、
+  内边距 12→10），`.input.select-2line` 的 `min-height` 36→32，`textarea.input` 高度放开；
+  `.btn` 38→32px（字号 14→13）。**前缀必须同时有 `.settings-page` 与 `#root`**：各皮肤的
+  `.input` 规则写在文件更后面且带 `:not()`（Material 46px / GitHub 32px，特异性 (0,3,0)），
+  只写 `.settings-page` 会被盖掉；`#root` 提到 (1,2,0)。圆角留给皮肤令牌，未覆写。
+  其它页面仍是 36 / 38px。
+- `components/ui.tsx`：`Segmented` 新增可选 `size?: 'md' | 'sm'`，`sm` 为组内按钮 22px
+  （`flex h-[22px] px-2.5`）+ 容器 `p-1`（8px）+ 边框 1px×2 = 整组 32px；默认 `md` 保持
+  其它页面原尺寸。
+- `pages/settings/parts.tsx`：`Section` 标题由 `.title`（20px）改为 17px；`Row` 标签
+  明确 `block text-[13px] leading-5`；`SubHeading` 13→14px，保持 17 / 14 / 13 / 12 阶梯。
+- `pages/SettingsPage.tsx`：根节点加 `settings-page` 类。
+- 设置页内 9 处 `Segmented`（语言、背景色个数与方向、运行模式、M3 风格、GitHub 配色、
+  窗口尺寸、开发者安全级别、AutoFields 的 segmented 控件）改用 `size="sm"`。
+- 开关保持 28px（`Row` 用 `items-center` 居中），没有为了「凑 32」拉高共享组件。
+
+**验证**：
+- `npm run typecheck` 通过。
+- 构建产物 `out/tauri/assets/index-*.css` 含 4 条 `#root .settings-page` 规则，
+  `SettingsPage-*.js` 含 `settings-page` 类、`ui-*.js` 含 `h-[22px]`；分段控件的
+  `size` prop 随类型检查通过。
+- 产物：`HungerCat MineCraft Launcher_0.8.4-dev2_x64-setup.exe`（15,118,564 B）、
+  `HungerCatMineCraftLauncher_0.8.4-dev2_x64_portable.zip`（21,199,539 B，
+  SHA-256 `6c7dc8d9a5a6878511307bd5450df6089ad872f61c38cbce5caf8ec6546502ae`）；
+  `hcmcl-tauri.exe` 的 FileVersion / ProductVersion 均为 `0.8.4-dev2`，Android versionCode 9878。
+- **未验证**：没有实机截图对照（未启动 GUI 逐屏目测）；三套皮肤下的实际观感（尤其
+  Material 皮肤原生的 46px 输入框被压成 32px、各皮肤边框宽度对内边距的 1~2px 影响）需在
+  有条件时用截图复核。
+
+## 76. 0.8.4 正式版与全平台发版（2026-12-13，UTC+08:00）
+
+**内容**：0.8.4 = 0.8.4-dev1（Java 自动安装修复）+ 0.8.4-dev2（设置页字号 / 控件刻度统一），
+本轮只做版本号与发版，不再改功能代码。
+
+**版本号**（五处 + Android）：
+- `package.json` / `package-lock.json`（两处）/ `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock`
+  / `src-tauri/tauri.conf.json` → `0.8.4`；
+- `bundle.android.versionCode` 9878 → **9880**（0.8.3 为 9876，dev1/dev2 各占 9877/9878，
+  正式版按既有习惯跳到 9880，保证 APK 能覆盖开发版安装）。
+- `0.8.4` 是纯数字，MSI / MSIX 通道可用（dev 版曾因预发布段非纯数字只能出 NSIS / ZIP）。
+
+**发版方式（全部由 CI 构建）**：
+- 触发：推 `v*` 标签 → `.github/workflows/build-tauri.yml`；本次推 `v0.8.4`。
+- 产物矩阵：Windows x64 / x86 / arm64（NSIS + MSI + 便携 ZIP + 自签名 MSIX 与 `.cer`）、
+  Linux x86_64 / aarch64（deb + AppImage）与 armv7l（deb）、macOS Intel / Apple Silicon（dmg）。
+- 工作流在打标签时额外创建 **Draft Release** 并附上全部产物；商店包（`.msixbundle` /
+  `.msixupload`）不进 Release，只作 Actions 产物。
+- 本机只做一次 x64 本地构建，用来确认版本号真的写进 `tauri.conf.json` / `Cargo.toml`
+  （JSON / TOML 打错会让整条 CI 直接失败），全平台产物仍以 CI 为准。
+
+**验证**：
+- 本机 `npx tauri build --bundles nsis` 通过，`hcmcl-tauri.exe` 的 FileVersion 为 `0.8.4`。
+- 标签与 Release 的真实结果需在 CI 运行结束后回填到本节（本次会话内未能等到
+  GitHub Actions 完成时，应写明「CI 排队 / 运行中」而不是「已发布」）。
+
+**未验证**：CI 全平台产物的实际构建结果、MSIX 商店包、签名与真实安装升级路径。

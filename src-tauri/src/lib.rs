@@ -450,20 +450,23 @@ async fn launcher_call_inner(
     // 移动端先返回明确的桌面 JRE 平台边界，不创建游戏目录或登记下载任务。
     #[cfg(any(target_os = "android", target_os = "ios"))]
     if channel == "java:install" {
-        if let Some(value) = java_runtime::call(&app, &channel, &args, &settings, std::path::Path::new("")).await? { return Ok(value); }
+        if let Some(value) = java_runtime::call(&app, &channel, &args, &settings).await? { return Ok(value); }
     }
     if let Some(request) = launch_request {
         if args.len() != 1 { return Err("启动参数数量不符".into()); }
         return runtime::launch_request(&args[0], &settings, account.as_ref(), &app, request).await;
     }
     if let Some(value) = resource_updates::call(&app, &channel, &args, &settings).await? { return Ok(value); }
+    // Java 自动安装只写数据根，不依赖当前游戏目录；提前处理，避免目录配置异常让安装瞬间失败。
+    if channel == "java:install" {
+        if let Some(value) = java_runtime::call(&app, &channel, &args, &settings).await? { return Ok(value); }
+    }
     let game_dir = operation_game_dir(&channel, &args, &settings)?;
     // 其他启动器导入先于外部目录扫描：官方启动器内部登记可信目录后复用同一扫描流程。
     if let Some(value) = launcher_sources::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }
     if let Some(value) = external_versions::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }
     if let Some(value) = instance_servers::call(&app, &channel, &args, &game_dir).await? { return Ok(value); }
     if let Some(value) = manage_open_dir::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }
-    if let Some(value) = java_runtime::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }
     if let Some(value) = modpack::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }
     if let Some(value) = loaders::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }
     if let Some(value) = downloads::call(&app, &channel, &args, &settings, &game_dir).await? { return Ok(value); }

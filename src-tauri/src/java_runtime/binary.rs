@@ -17,7 +17,7 @@ const HEADER_CAP: u64 = 1024 * 1024;
 const FAT_CAP: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Machine { X64, Arm64 }
+enum Machine { X64, Arm64, X86 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Os { Windows, Linux, Mac }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +27,8 @@ fn target(os: &str, arch: &str) -> Result<(Os, Machine)> {
     let os = match os { "windows" => Os::Windows, "linux" => Os::Linux, "mac" => Os::Mac,
         _ => return Err("Java 包的操作系统不受支持".into()) };
     let machine = match arch { "x64" => Machine::X64, "aarch64" => Machine::Arm64,
+        // 32 位 Java 只在 Windows 上提供；Linux/macOS 仍只接受 64 位。
+        "x86" if os == Os::Windows => Machine::X86,
         _ => return Err("Java 包的 CPU 架构不受支持".into()) };
     Ok((os, machine))
 }
@@ -179,7 +181,7 @@ fn pe(file: &mut File, size: u64, expected: Machine, role: Role) -> Result<()> {
     let offset = u32_at(&dos, 60, true)? as u64;
     if offset < 64 || offset > HEADER_CAP { return Err("PE 头部位置无效".into()); }
     let head = read_at(file, 0, size, offset, 24)?;
-    let machine = match u16_at(&head, 4, true)? { 0x8664 => Machine::X64, 0xaa64 => Machine::Arm64, _ => return Err("PE 架构不受支持".into()) };
+    let machine = match u16_at(&head, 4, true)? { 0x8664 => Machine::X64, 0xaa64 => Machine::Arm64, 0x14c => Machine::X86, _ => return Err("PE 架构不受支持".into()) };
     let sections = u16_at(&head, 6, true)? as usize;
     let optional = u16_at(&head, 20, true)? as usize;
     let flags = u16_at(&head, 22, true)?;
@@ -232,6 +234,7 @@ fn elf(file: &mut File, size: u64, expected: Machine, role: Role) -> Result<()> 
             let valid = match expected {
                 Machine::X64 => matches!(text,"/lib64/ld-linux-x86-64.so.2"|"/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"|"/lib/ld-musl-x86_64.so.1"),
                 Machine::Arm64 => matches!(text,"/lib/ld-linux-aarch64.so.1"|"/lib64/ld-linux-aarch64.so.1"|"/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"|"/lib/ld-musl-aarch64.so.1"),
+                Machine::X86 => false,
             };
             if !valid { return Err("ELF 解释器与 Linux 目标架构不匹配".into()); }
             interpreter = true;
@@ -252,7 +255,7 @@ fn macho_thin(file:&mut File, base:u64, size:u64, expected:Machine, role:Role) -
     // 当前支持的 x86_64/arm64 macOS ABI 都是小端；不能把伪造的大端 slice 当作可运行包。
     if !little || cpu(u32_at(&head,4,little)?)? != expected { return Err("Mach-O slice 架构或字节序不匹配".into()); }
     let subtype = u32_at(&head,8,little)?;
-    if subtype != match expected {Machine::X64=>3,Machine::Arm64=>0} { return Err("Mach-O CPU 子类型需要额外能力，不能作为通用目标 Java".into()); }
+    if subtype != match expected {Machine::X64=>3,Machine::Arm64=>0,Machine::X86=>0} { return Err("Mach-O CPU 子类型需要额外能力，不能作为通用目标 Java".into()); }
     let kind = u32_at(&head,12,little)?;
     if (role == Role::Launcher && kind != 2) || (role == Role::Library && !matches!(kind,6|8)) { return Err("Mach-O 文件类型不匹配".into()); }
     let count = u32_at(&head,16,little)? as usize;
@@ -408,19 +411,19 @@ mod tests {
     fn put16(bytes:&mut [u8],offset:usize,value:u16,little:bool) {bytes[offset..offset+2].copy_from_slice(&if little {value.to_le_bytes()} else {value.to_be_bytes()});}
     fn put32(bytes:&mut [u8],offset:usize,value:u32,little:bool) {bytes[offset..offset+4].copy_from_slice(&if little {value.to_le_bytes()} else {value.to_be_bytes()});}
     fn put64(bytes:&mut [u8],offset:usize,value:u64,little:bool) {bytes[offset..offset+8].copy_from_slice(&if little {value.to_le_bytes()} else {value.to_be_bytes()});}
-    fn machine_name(machine:Machine)->&'static str {match machine {Machine::X64=>"x64",Machine::Arm64=>"aarch64"}}
+    fn machine_name(machine:Machine)->&'static str {match machine {Machine::X64=>"x64",Machine::Arm64=>"aarch64",Machine::X86=>"x86"}}
     fn pe_bytes(machine:Machine,role:Role)->Vec<u8> {
         let mut bytes=vec![0;512]; bytes[..2].copy_from_slice(b"MZ"); put32(&mut bytes,60,64,true);
-        bytes[64..68].copy_from_slice(b"PE\0\0"); put16(&mut bytes,68,match machine {Machine::X64=>0x8664,Machine::Arm64=>0xaa64},true);
+        bytes[64..68].copy_from_slice(b"PE\0\0"); put16(&mut bytes,68,match machine {Machine::X64=>0x8664,Machine::Arm64=>0xaa64,Machine::X86=>0x14c},true);
         put16(&mut bytes,70,1,true); put16(&mut bytes,84,112,true); put16(&mut bytes,86,2|if role==Role::Library {0x2000} else {0},true);
         put16(&mut bytes,88,0x20b,true); put16(&mut bytes,156,3,true);
         bytes[200..205].copy_from_slice(b".text"); put32(&mut bytes,216,256,true); put32(&mut bytes,220,256,true);
         bytes
     }
-    fn interpreter(machine:Machine)->&'static str {match machine {Machine::X64=>"/lib64/ld-linux-x86-64.so.2",Machine::Arm64=>"/lib/ld-linux-aarch64.so.1"}}
+    fn interpreter(machine:Machine)->&'static str {match machine {Machine::X64=>"/lib64/ld-linux-x86-64.so.2",Machine::Arm64=>"/lib/ld-linux-aarch64.so.1",Machine::X86=>""}}
     fn elf_bytes(machine:Machine,role:Role)->Vec<u8> {
         let mut bytes=vec![0;512]; bytes[..4].copy_from_slice(b"\x7fELF"); bytes[4]=2;bytes[5]=1;bytes[6]=1;
-        put16(&mut bytes,16,3,true);put16(&mut bytes,18,match machine {Machine::X64=>62,Machine::Arm64=>183},true);
+        put16(&mut bytes,16,3,true);put16(&mut bytes,18,match machine {Machine::X64=>62,Machine::Arm64=>183,Machine::X86=>0},true);
         put32(&mut bytes,20,1,true);put64(&mut bytes,32,64,true);put16(&mut bytes,52,64,true);
         put16(&mut bytes,54,56,true);put16(&mut bytes,56,if role==Role::Launcher {2} else {1},true);
         put32(&mut bytes,64,1,true);put64(&mut bytes,96,512,true);put64(&mut bytes,104,512,true);
@@ -431,8 +434,8 @@ mod tests {
         }
         bytes
     }
-    fn raw_cpu(machine:Machine)->u32 {match machine {Machine::X64=>0x01000007,Machine::Arm64=>0x0100000c}}
-    fn raw_subtype(machine:Machine)->u32 {match machine {Machine::X64=>3,Machine::Arm64=>0}}
+    fn raw_cpu(machine:Machine)->u32 {match machine {Machine::X64=>0x01000007,Machine::Arm64=>0x0100000c,Machine::X86=>0x00000007}}
+    fn raw_subtype(machine:Machine)->u32 {match machine {Machine::X64=>3,Machine::Arm64=>0,Machine::X86=>3}}
     fn macho_bytes(machine:Machine,role:Role,old:bool)->Vec<u8> {
         let mut bytes=vec![0;512];bytes[..4].copy_from_slice(b"\xcf\xfa\xed\xfe");
         put32(&mut bytes,4,raw_cpu(machine),true);put32(&mut bytes,8,raw_subtype(machine),true);
@@ -475,7 +478,17 @@ mod tests {
     #[test] fn target_metadata_is_explicit_and_never_inferred_from_host() {
         assert_eq!(target("windows","x64").unwrap(),(Os::Windows,Machine::X64));
         assert_eq!(target("mac","aarch64").unwrap(),(Os::Mac,Machine::Arm64));
-        for (os,arch) in [("android","aarch64"),("linux","arm64"),("darwin","x64"),("windows","x86")] {assert!(target(os,arch).is_err());}
+        // 32 位 Java 只在 Windows 上受支持；其它系统仍拒绝。
+        assert_eq!(target("windows","x86").unwrap(),(Os::Windows,Machine::X86));
+        for (os,arch) in [("android","aarch64"),("linux","arm64"),("darwin","x64"),("linux","x86"),("mac","x86")] {assert!(target(os,arch).is_err());}
+    }
+    #[test] fn windows_x86_pe_headers_are_accepted() {
+        for role in [Role::Launcher,Role::Library] {
+            let bytes=pe_bytes(Machine::X86,role);
+            header(&bytes,Os::Windows,Machine::X86,role).unwrap();
+            assert!(header(&bytes,Os::Windows,Machine::X64,role).is_err());
+            assert!(header(&bytes,Os::Linux,Machine::X86,role).is_err());
+        }
     }
     #[test] fn pe_launcher_and_dll_headers_match_cpu_and_role() {
         for machine in [Machine::X64,Machine::Arm64] {for role in [Role::Launcher,Role::Library] {

@@ -475,7 +475,8 @@ export function Segmented<T extends string>({
   value,
   onChange,
   scroll = false,
-  disabled = false
+  disabled = false,
+  size = 'md'
 }: {
   options: Array<{ value: T; label: string }>
   value: T
@@ -484,6 +485,11 @@ export function Segmented<T extends string>({
   scroll?: boolean
   /** 禁用：整组置灰且不可点击 */
   disabled?: boolean
+  /**
+   * `sm`：组内按钮 22px + 容器内边距 8px + 边框 2px = 整组 32px。
+   * 用于设置页这类「行内控件统一 32px」的场景；默认档保持其它页面既有的尺寸。
+   */
+  size?: 'md' | 'sm'
 }): JSX.Element {
   const layoutId = useId()
   // 横向滚动模式下的「拖拽滚动」：隐藏滚动条后，没有横向滚轮的鼠标只能靠拖拽
@@ -533,7 +539,9 @@ export function Segmented<T extends string>({
               }
               onChange(o.value)
             }}
-            className="relative shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors no-drag whitespace-nowrap"
+            className={`relative shrink-0 rounded-lg ${
+              size === 'sm' ? 'flex h-[22px] items-center justify-center px-2.5' : 'px-3 py-1.5'
+            } text-[13px] font-medium transition-colors no-drag whitespace-nowrap`}
             style={{ color: active ? 'var(--text-primary)' : 'var(--text-secondary)' }}
           >
             {active && (
