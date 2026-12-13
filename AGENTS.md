@@ -12,7 +12,7 @@
 | 技术栈 | 主产品为 Tauri v2 + Rust + React/TypeScript；**Electron 版已归档到 `HCMCL_old/`（2026-11-14），不再随根构建**，仅作对照；Lite 为独立产品 |
 | 样式 | **单文件** `src/renderer/src/index.css`（4000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
 | 服务端 | PHP，位于 `server/`，**gitignore，不入库**，手动部署 |
-| 当前版本 | 以 `package.json` 为准；当前 `0.8.4`（Android versionCode 9880），批次进度及验证时间点见 `plan.md` 第 43–76 节 |
+| 当前版本 | 以 `package.json` 为准；当前 `0.8.4-hotfix1`（Android versionCode 9881），批次进度及验证时间点见 `plan.md` 第 43–78 节 |
 | 社区版 | HCMCL CE 在独立仓库 `JOHNNY-beep456/HCMCL-CE`；本地 `HCMCL CE/` 是独立 Git 仓库，父仓库 `.gitignore` 已排除，禁止在父仓库内提交其文件；CE 已合并进原服务端（`server/ce/` 模块、`server/pages/` 页面、`api.php` 的 `/api/v1`、`data.json` 的 `ce` 字段、`server/admin/` 审核标签） |
 
 ```bash
@@ -673,6 +673,41 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
   默认档仍是其它页面在用的尺寸，别把默认值改小。
 - 开关保持 28px，靠 `Row` 的 `items-center` 居中即可；不要为了「凑 32」把它拉高。
 - 新增设置行若自带自定义控件，字号用 13px、盒状控件用 32px 高，否则会重新出现同档不一致。
+
+---
+
+### 4.14 实例启动：资源索引按 id 共享、JVM 参数不许带 `\\?\`
+
+**现象**：实例管理右上「启动」→ 启动页转圈后报「启动失败」。2026-12-13 的现场有两条连锁错误，
+后一条会被前一条挡住，修完第一条才会露出来：
+
+1. `资源索引大小校验失败，请重新安装实例`
+2. `java.nio.file.InvalidPathException: Illegal character [?] in path at index 2:
+   \\?\C:\…\libraries/cpw/mods/bootstraplauncher/…jar`
+
+**根因 1（索引修订）**：`assets/indexes/<id>.json` 按索引 id 共享同一个文件名，而版本 JSON
+里固化的 `assetIndex.size/sha1` 只是「写这份 JSON 时的修订」。1.20.1 的索引 `5` 就有两个修订
+（Forge 安装器那侧 `e1e23f09…/413067`，官方当前 `843dbe15…/413267`），谁后下载谁覆盖。旧逻辑
+按固化值判死，导致用旧修订装过的实例永远启动不了。
+
+**做法 1**：`runtime::validate_assets` 对索引本身只要求「存在、是普通文件、能解析」；版本 JSON
+里的 size/sha1 对不上不再直接失败，**但索引里的每个资源对象仍逐个按 hash/size 校验**。不要把
+这条放宽延伸到对象层——缺对象、索引不是合法 JSON、索引缺失都必须继续报错（已有回归测试
+`shared_asset_index_revision_mismatch_stays_launchable` 锁定这三条边界）。
+
+**根因 2（verbatim 前缀）**：`install_lock::canonical_root` 用 `fs::canonicalize`，在 Windows 上
+返回 `\\?\C:\…`；启动用的 `root` 来自它，`inside()` 一路继承，于是类路径、`library_directory`、
+`game_directory`、`-Djava.library.path`、`-javaagent`、安装器 `-jar/--installClient` 全带上
+`\\?\`。Java 的 `Paths.get` 不认 `?`，Forge 的 Bootstraplauncher 直接抛 `InvalidPathException`。
+
+**做法 2**：`runtime::java_path()` 在交给 JVM 前剥掉前缀（`\\?\C:\…` → `C:\…`，`\\?\UNC\srv\share`
+→ `\\srv\share`）。**新增任何 JVM/JAR 参数字符串时都要走它**，不要再直接 `to_str()` /
+`to_string_lossy()`；Rust 侧的文件 API 仍用带前缀的原路径（长路径能力不受影响）。
+回归测试：`jvm_paths_strip_windows_verbatim_prefix` 与
+`installer_paths_fix_argv_and_reject_foreign_jar_before_spawn`。
+
+**验证边界**：真机 Windows + Forge 1.20.1 已实际起窗（`Minecraft* Forge 1.20.1`，Forge 47.4.28，
+5 个 mod，主菜单正常）；其它加载器/版本的同类路径未逐个复测。
 
 ---
 

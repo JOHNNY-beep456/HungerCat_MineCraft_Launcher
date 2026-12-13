@@ -2,7 +2,7 @@
 
 > 更新时间：2026-11-27，Asia/Shanghai（UTC+08:00）。此前迁移、真实 Electron 覆盖安装及用户数据补迁记录见第 1–29 节；HUD 阴影、AI 悬浮球与 `0.8.0-dev2` 见第 30 节；`0.8.0-dev3` 的三项修复见第 33–35 节；实例遍历预算与资源扫描降级、液态玻璃与中文安装器、后端三语文案、小文件下载与安装白名单、全链路下载瓶颈、可更新分栏批量更新、首次入库与三系统打包见第 36–42 节；**Android 全链路见第 43–55 节**（43 打通与 x86 出包、44 路径误判、47 平台边界、48 内置运行时、49 图形层、50 触控层、51 移动端启动尺寸、52 卡住可观测性与运行时调研、53 多 Java 运行时、54 启动参数与布局管理、55 游戏内输入与运行时管理）；**0.8.0 正式版与三平台打包见第 56 节**（本节另有同号「PE 版独立目录」小节，编号重复未调整），Store 提交参数与文档同步见第 57 节，**启动速度优化与 `0.8.1-dev1` 见第 58 节**，
 页面级按需加载与 Windows x64 出包见第 59 节，外壳整体下移的显示修复（`0.8.1-dev2`）见第 60 节，**背景色自定义与 `0.8.2-dev1` 见第 61 节，启动检查移入载入界面（`0.8.2-dev2`）见第 62 节，`0.8.2` 正式版与全平台 CI / MSIX 流水线见第 63 节，**Microsoft Store 上架链路与 `0.8.3` 见第 64 节，
-0.8.2 三架构 Windows 安装包的本地交叉编译见第 65 节**。**当前版本 `0.8.4`（versionCode 9880，Java 自动安装修复见第 74 节、设置页刻度统一见第 75 节、全平台发版见第 76 节）**；`v0.8.2` 标签的 CI 已跑通（run 46086149263，22 分钟），
+0.8.2 三架构 Windows 安装包的本地交叉编译见第 65 节**。**当前版本 `0.8.4-hotfix1`（versionCode 9881；`0.8.4` 见第 74/75 节，实例启动修复与发版见第 77/78 节）**；`v0.8.2` 标签的 CI 已跑通（run 46086149263，22 分钟），
 草稿 Release 汇总 19 个产物（Windows 9 / Linux 5 / macOS 2 + 3 张 `.cer`），**尚未点「发布」**；旧的 `0.8.0` 草稿仍在。完整原生窗口、DPI、鼠标穿透、socket、组网、真实账号与游戏行为仍未验收。当前根项目版本以 [package.json](<package.json>) 为准。
 >
 > **整体仍在迁移与补齐阶段，尚未完成全功能验收。** 下文分别标明源码落盘、本地测试通过、平台限制和未验证事项，不以文件存在、分支数量或旧包代替产品完成。
@@ -2435,3 +2435,75 @@ $env:PATH="$msvc\bin\Hostx64\arm64;$env:PATH"
 
 **未验证**：产物的签名有效性（MSIX 为自签名、macOS 未签名）、真实机器上的覆盖安装与升级路径、
 Android APK（CI 不出 APK，只有 Windows/Linux/macOS 产物）。
+
+## 77. 修复实例管理「启动」失败（资源索引修订 + `\\?\` 路径，2026-12-13）
+
+**现象**：实例管理页右上「启动」→ 跳到启动页后转圈，随后「启动失败」报告。用户反馈首页能启动、
+实例页不能；真机鼠标复现（1.20.1-forge）后确认是后端两处校验/拼接问题，与入口按钮无关。
+
+**证据链（真机，不是推断）**：
+1. 第一版复现报告：`启动失败 / 未能自动识别异常原因 / 关键错误：资源索引大小校验失败，请重新安装实例`。
+2. 现场数据：`versions/1.20.1-forge/1.20.1-forge.json` 的 `assetIndex` 固化为
+   `id=5, sha1=e1e23f09…, size=413067`（同目录 `1.20.1.json.vanilla.bak` 也是这个值），而
+   `assets/indexes/5.json` 实际是 `sha1=843dbe15…, size=413267`——索引 id 共享文件名，两个修订互相覆盖。
+3. 放宽索引修订校验后再次真机启动，露出第二处错误：
+   `java.nio.file.InvalidPathException: Illegal character [?] in path at index 2:
+   \\?\C:\…\libraries/cpw/mods/bootstraplauncher/…jar`。根因是启动根来自
+   `install_lock::canonical_root` 的 `fs::canonicalize`，`inside()` 继承后把 `\\?\` 带进
+   classpath / `library_directory` 等 JVM 参数，Forge Bootstraplauncher 的 `Paths.get` 不认 `?`。
+
+**改动**：
+- `runtime::validate_assets`：索引文件不再按版本 JSON 固化的 size/sha1 判死，改为「存在、是普通
+  文件、能解析为 JSON 且含 objects」；**索引内的每个资源对象仍逐个校验 hash/size**，索引缺失、
+  JSON 非法、对象缺失照旧报错。
+- `runtime::java_path()`：新增，交给 JVM 前剥掉 Windows verbatim 前缀（`\\?\C:\…` → `C:\…`，
+  `\\?\UNC\srv\share` → `\\srv\share`）。已接入类路径、`path_string`（`game_directory` /
+  `assets_root` / `game_assets` / `natives_directory` / `library_directory` / `quickPlayPath`）、
+  兜底 `-Djava.library.path`、日志配置 `${path}`、`-javaagent` 与安装器 `-jar/--installClient`。
+  Rust 侧文件 API 仍使用带前缀的原路径，不影响长路径能力。
+- 测试：新增 `shared_asset_index_revision_mismatch_stays_launchable`（修订不同可启动、坏 JSON 与
+  缺对象必须报错、索引缺失保留原提示）与 `jvm_paths_strip_windows_verbatim_prefix`；更新
+  `installer_paths_fix_argv_and_reject_foreign_jar_before_spawn`，断言安装器参数不含 `\\?\`。
+
+**验证**：
+- `cargo test --release --lib -- runtime:: storage:: java_runtime:: --test-threads=2`
+  （跳过 HEAD 即失败的 `android_launch_spec_splits_classpath_main_and_args`）：**147 passed / 0 failed**。
+- 本机 `npx tauri build --bundles nsis` 通过；真机点实例页「启动」→ 启动页推进到
+  「游戏运行中 100%」，出现 `Minecraft* Forge 1.20.1` 窗口（Forge 47.4.28，5 个 mod，主菜单正常），
+  用窗口关闭按钮退出后无残留 java 进程。首页入口未重复回归（同一后端路径）。
+- **未发布**：本轮没有升版本、没有重新打 tag，GitHub 上 `v0.8.4` 的产物仍是修复前的二进制；
+  是否以 `0.8.4-dev3` / `0.8.5` 发版待用户决定。工作区改动未提交 Git。
+
+**未验证**：其它加载器/离线场景、超出 260 字符的长路径（Java 本身不支持，剥前缀后与官方行为一致）、
+不同索引修订之间的资源差异对游戏内贴图/声音的影响。
+
+## 78. 0.8.4-hotfix1 发版与「按版本通道出包」（2026-12-13，UTC+08:00）
+
+**内容**：0.8.4-hotfix1 = 第 77 节的实例启动修复，只改版本号与发版通道，不再改功能代码。
+
+**版本号**：`package.json` / `package-lock.json`（两处）/ `Cargo.toml` / `Cargo.lock` /
+`tauri.conf.json` → `0.8.4-hotfix1`；Android `versionCode` 9880 → **9881**。
+
+**CI 必须配合的原因**：`build-tauri` 的 Windows 矩阵固定 `--bundles nsis,msi`，并且无条件封装
+MSIX。WiX（MSI）与 MSIX 清单的 `Identity/@Version` 只接受纯数字（四段），`0.8.4-hotfix1` 这种
+带预发布段的版本会让 MSI/MSIX 步骤直接失败，进而整个 Windows job 失败、连 NSIS 都传不上去。
+以前 dev 版本只在本地出 NSIS，没暴露这个组合。
+
+**工作流改动**（`.github/workflows/build-tauri.yml`）：
+- Windows job 增加「判定版本通道」步骤（`id: ver`），用 `^\d+\.\d+\.\d+$` 判断版本是否纯数字。
+- 构建步骤按结果选择 `--bundles nsis,msi` 或 `--bundles nsis`；侧载 MSIX、商店 MSIX 与其
+  artifact 上传都加 `steps.ver.outputs.numeric == 'true'`。
+- Store 上传包 job 同样先判定版本再决定是否下载/合成，避免空 pattern 让 `download-artifact` 失败；
+  其「写入任务摘要」也一并加条件。
+- Draft Release 正文不再硬编码某个版本的更新日志（此前一直沿用 0.8.3 的文案），改为指向
+  `CHANGELOG.md` / `plan.md` 并说明预发布版本不出 MSI/MSIX。
+
+**验证**：
+- 本机 `npx tauri build --bundles nsis`（0.8.4-hotfix1）通过，NSIS 能正常写入热修复版本号。
+- `cargo test --release --lib -- runtime:: storage:: java_runtime::`：147 passed / 0 failed
+  （跳过 HEAD 即失败的 `android_launch_spec_splits_classpath_main_and_args`）。
+- 真机 Windows + Forge 1.20.1 已启动到主菜单（见第 77 节）。
+- CI 结果与 Release 产物回填见本节后续更新。
+
+**未验证**：macOS `dmg` 与 Linux `deb` 对 `0.8.4-hotfix1` 版本串的接受度（历史上未用预发布
+版本跑过这两个通道）、商店包（本次按版本通道跳过）、热修复包覆盖安装 0.8.4 的升级路径。

@@ -199,7 +199,18 @@ fn extract_natives(root: &Path, id: &str, archives: &[NativeArchive]) -> Result<
     })(); if result.is_err() { let _ = fs::remove_dir_all(&staging); if moved && !target.exists() { let _ = fs::rename(&backup, &target); } } result?; Ok(target)
 }
 fn validate_assets(version: &Value, root: &Path, run: &Path, index: &str) -> Result<()> {
-    if index.is_empty() { return Ok(()); } let path = inside(root, Path::new("assets/indexes").join(format!("{index}.json")))?; verify_file(&path, &version["assetIndex"], "资源索引")?; let value = read_json(&path)?; let objects = value["objects"].as_object().ok_or("资源索引缺少 objects")?; if objects.len() > 500_000 { return Err("资源数量超过上限".into()); }
+    if index.is_empty() { return Ok(()); } let path = inside(root, Path::new("assets/indexes").join(format!("{index}.json")))?;
+    // 资源索引按 id 共用同一个文件名，而不同实例的版本 JSON 会固化同一 id 的不同修订：
+    // Forge 安装器写下的旧 sha1/size 与官方当前修订就对不上（1.20.1 的索引 5 即如此，
+    // 表现为启动时报「资源索引大小校验失败，请重新安装实例」）。此时按版本 JSON 的固化值
+    // 判死会让实例永远启动不了，而磁盘上的索引本身完全可用——所以只在「文件存在且可解析」
+    // 这一层要求一致，真实性仍由下面的逐对象校验兜住：缺对象或哈希不符照常报错。
+    if let Err(pinned) = verify_file(&path, &version["assetIndex"], "资源索引") {
+        no_link(&path)?;
+        let meta = fs::metadata(&path).map_err(|_| pinned)?;
+        if !meta.is_file() || meta.len() == 0 { return Err("资源索引不是有效的普通文件".into()); }
+    }
+    let value = read_json(&path)?; let objects = value["objects"].as_object().ok_or("资源索引缺少 objects")?; if objects.len() > 500_000 { return Err("资源数量超过上限".into()); }
     for (name, info) in objects { let hash = text(info, "hash"); validate_sha1(hash)?; let p = inside(root, Path::new("assets/objects").join(&hash[..2]).join(hash))?; let check = json!({"sha1":hash,"size":info.get("size").and_then(Value::as_u64).ok_or("资源大小无效")?}); verify_file(&p, &check, "资源对象")?; if value["virtual"].as_bool().unwrap_or(false) { let virtual_path = inside(root, Path::new("assets/virtual").join(index).join(name))?; verify_file(&virtual_path, &check, "旧版映射资源")?; } if value["map_to_resources"].as_bool().unwrap_or(false) { verify_file(&inside(run, Path::new("resources").join(name))?, &check, "resources 映射资源")?; } }
     Ok(())
 }
@@ -350,7 +361,7 @@ fn installer_paths(java: &Path, jar: &Path, staging: &Path) -> Result<(PathBuf, 
     if !metadata.is_file() || !(4..=512 * 1024 * 1024).contains(&metadata.len()) { return Err("安装器 JAR 不是有效大小的普通文件".into()); }
     let mut magic = [0u8; 4]; File::open(&jar).and_then(|mut f| f.read_exact(&mut magic)).map_err(|_| "无法读取安装器 JAR")?;
     if magic != [b'P', b'K', 3, 4] { return Err("安装器 JAR 不是 ZIP/JAR 文件".into()); }
-    let args = vec!["-jar".into(), jar.to_str().ok_or("安装器路径不是 UTF-8")?.into(), "--installClient".into(), staging.to_str().ok_or("安装器 staging 路径不是 UTF-8")?.into()];
+    let args = vec!["-jar".into(), java_path(&jar)?, "--installClient".into(), java_path(&staging)?];
     Ok((java, args, staging))
 }
 /// 调用方先验证官方摘要并拥有 staging；仅固定 -jar / --installClient，不接收任意 argv。
@@ -551,6 +562,24 @@ fn classpath_allowed(path: &Path) -> bool {
     !name.starts_with("lwjgl") && !name.contains("-natives-")
 }
 
+/// 交给 JVM 的路径必须去掉 Win32 扩展长度前缀（`\\?\` / `\\?\UNC\`）。
+///
+/// Rust 的 `fs::canonicalize` 在 Windows 上会返回这种前缀，而游戏目录锁、实例隔离与
+/// `inside()` 都建立在它之上，于是类路径、`library_directory`、`game_directory` 全带上了
+/// `\\?\`。Forge 的 Bootstraplauncher 用 `Paths.get` 解析这些值，遇到 `?` 直接抛
+/// `InvalidPathException: Illegal character [?]`，表现为「启动失败」但游戏根本没起来。
+/// JVM 自身也不接受该前缀，所以统一在拼参数时剥掉；Java 反正是 Win32 路径 API。
+fn java_path(path: &Path) -> Result<String> {
+    let text = path.to_str().ok_or("游戏路径不是 UTF-8")?;
+    #[cfg(windows)]
+    {
+        // `\\?\UNC\server\share` → `\\server\share`；`\\?\C:\...` → `C:\...`。
+        if let Some(rest) = text.strip_prefix("\\\\?\\UNC\\") { return Ok(format!("\\\\{rest}")); }
+        if let Some(rest) = text.strip_prefix("\\\\?\\") { return Ok(rest.to_string()); }
+    }
+    Ok(text.to_string())
+}
+
 fn prepare_arguments(version:&Value,settings:&Value,options:&Value,account:&Value,root:&Path,run:&Path,natives:&Path,deps:&Dependencies,app_version:&str,head:&[PathBuf])->Result<(Vec<String>,Vec<String>)>{
     let main=text(version,"mainClass");if main.is_empty()||main.len()>512||!main.chars().all(|c|c.is_ascii_alphanumeric()||"_.$".contains(c)){return Err("版本入口 mainClass 无效".into());}
     let offline=bool_field(account,"offline",false)?||text(account,"authType")=="offline";let auth=if text(account,"authType").is_empty(){if offline{"offline"}else{"microsoft"}}else{text(account,"authType")};let token=if offline{"0"}else{text(account,"accessToken")};let player=text(account,"name");let uuid=text(account,"id").replace('-',"");
@@ -560,17 +589,17 @@ fn prepare_arguments(version:&Value,settings:&Value,options:&Value,account:&Valu
     // 原生显示采样已在根目录锁之前完成；阻塞工作中只消费确定的内容区尺寸。
     let(width,height,fullscreen)=game_window_size::launch_arguments(options)?;
     let mut features=BTreeMap::from([("is_demo_user".into(),bool_field(options,"demo",false)?),("has_custom_resolution".into(),true)]);let targets=[("quickPlaySingleplayer","is_quick_play_singleplayer"),("quickPlayMultiplayer","is_quick_play_multiplayer"),("quickPlayRealms","is_quick_play_realms")];let mut requested=0;for(key,feature)in targets {if let Some(v)=options.get(key){let v=v.as_str().ok_or("QuickPlay 必须是字符串")?;if v.len()>4096||v.chars().any(char::is_control){return Err("QuickPlay 参数无效".into());}if !v.is_empty(){requested+=1;features.insert(feature.into(),true);}}}if requested>1{return Err("一次只能指定一个 QuickPlay 目标".into());}if requested>0{let base=if text(version,"clientVersion").is_empty(){text(version,"id")}else{text(version,"clientVersion")};let captures=regex::Regex::new(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:$|[-+_])").expect("常量正则");let c=captures.captures(base).ok_or("无法确认此版本支持 QuickPlay")?;let a=c[1].parse::<u32>().unwrap_or(0);let b=c[2].parse::<u32>().unwrap_or(0);if a<1||(a==1&&b<20){return Err("QuickPlay 需要 Minecraft 1.20+".into());}features.insert("has_quick_plays_support".into(),true);}
-    let sep=if cfg!(windows){";"}else{":"};let mut entries=head.to_vec();entries.extend(deps.classpath.iter().filter(|path|classpath_allowed(path)).cloned());let classpath=entries.iter().map(|p|p.to_str().ok_or("类路径不是 UTF-8")).collect::<std::result::Result<Vec<_>,_>>()?.join(sep);let path_string=|p:PathBuf|p.to_str().map(str::to_string).ok_or_else(||"游戏路径不是 UTF-8".to_string());
+    let sep=if cfg!(windows){";"}else{":"};let mut entries=head.to_vec();entries.extend(deps.classpath.iter().filter(|path|classpath_allowed(path)).cloned());let classpath=entries.iter().map(|p|java_path(p)).collect::<std::result::Result<Vec<_>,_>>()?.join(sep);let path_string=|p:PathBuf|java_path(&p);
     let asset_path=if !deps.asset_index.is_empty(){let index=read_json(&inside(root,Path::new("assets/indexes").join(format!("{}.json",deps.asset_index)))?)?;if index["virtual"].as_bool().unwrap_or(false){inside(root,Path::new("assets/virtual").join(&deps.asset_index))?}else{inside(root,"assets")?}}else{inside(root,"assets")?};
     let mut vars=BTreeMap::from([("auth_player_name".into(),player.into()),("version_name".into(),text(version,"id").into()),("game_directory".into(),path_string(run.to_path_buf())?),("assets_root".into(),path_string(inside(root,"assets")?)?),("game_assets".into(),path_string(asset_path)?),("assets_index_name".into(),deps.asset_index.clone()),("auth_uuid".into(),uuid),("auth_access_token".into(),token.into()),("auth_session".into(),if offline{"0".into()}else{format!("token:{token}")}), ("user_type".into(),if offline||auth=="yggdrasil"{"legacy"}else{"msa"}.into()),("version_type".into(),if text(version,"type").is_empty(){"release"}else{text(version,"type")}.into()),("clientid".into(),"0".into()),("auth_xuid".into(),"0".into()),("user_properties".into(),"{}".into()),("natives_directory".into(),path_string(natives.to_path_buf())?),("launcher_name".into(),"HungerCatLauncher".into()),("launcher_version".into(),app_version.into()),("classpath".into(),classpath.clone()),("classpath_separator".into(),sep.into()),("library_directory".into(),path_string(inside(root,"libraries")?)?),("resolution_width".into(),width.to_string()),("resolution_height".into(),height.to_string()),("language".into(),"zh_cn".into())]);
     let quick=inside(root,Path::new("launcher-quickplay").join(format!("{}.json",uuid::Uuid::new_v4())))?;vars.insert("quickPlayPath".into(),path_string(quick)?);for(key,_)in targets {vars.insert(key.into(),text(options,key).into());}
     let mut jvm=if version["arguments"].get("jvm").is_some(){arguments(version["arguments"].get("jvm"),&features,&vars)?}else{vec![format!("-Djava.library.path={}",natives.to_string_lossy()),"-cp".into(),classpath.clone()]};let mut game=if version["arguments"].get("game").is_some(){arguments(version["arguments"].get("game"),&features,&vars)?}else{split_legacy(text(version,"minecraftArguments"))?.iter().map(|s|substitute(s,&vars)).collect::<Result<Vec<_>>>()?};
     for arg in &mut jvm {if let Some(value)=arg.strip_prefix("-DFabricMcEmu="){*arg=format!("-DFabricMcEmu={}",value.trim());}}
-    if !jvm.iter().any(|s|matches!(s.as_str(),"-cp"|"-classpath"|"--class-path")){jvm.push("-cp".into());jvm.push(classpath);}if !jvm.iter().any(|s|s.starts_with("-Djava.library.path=")){jvm.push(format!("-Djava.library.path={}",natives.to_string_lossy()));}
+    if !jvm.iter().any(|s|matches!(s.as_str(),"-cp"|"-classpath"|"--class-path")){jvm.push("-cp".into());jvm.push(classpath);}if !jvm.iter().any(|s|s.starts_with("-Djava.library.path=")){jvm.push(format!("-Djava.library.path={}",java_path(natives)?));}
     #[cfg(target_os="macos")]if !jvm.iter().any(|s|s=="-XstartOnFirstThread"){jvm.insert(0,"-XstartOnFirstThread".into());}
-    let log=&version["logging"]["client"];if log.is_object(){let file=&log["file"];let path=inside(root,Path::new("assets/log_configs").join(identifier(text(file,"id"))?))?;verify_file(&path,file,"日志配置")?;let argument=text(log,"argument");if argument.is_empty(){return Err("日志配置缺少 JVM 参数".into());}jvm.push(argument.replace("${path}",path.to_str().ok_or("日志路径不是 UTF-8")?));}
+    let log=&version["logging"]["client"];if log.is_object(){let file=&log["file"];let path=inside(root,Path::new("assets/log_configs").join(identifier(text(file,"id"))?))?;verify_file(&path,file,"日志配置")?;let argument=text(log,"argument");if argument.is_empty(){return Err("日志配置缺少 JVM 参数".into());}jvm.push(argument.replace("${path}", &java_path(&path)?));}
     let mut all=vec![format!("-Xmx{memory}M")];all.extend(extra_args(options,"extraJvmArgs")?);all.extend(jvm);let mut secrets=Vec::new();if !offline{secrets.push(token.to_string());}for key in ["refreshToken","clientToken"]{if !text(account,key).is_empty(){secrets.push(text(account,key).to_string());}}
-    secrets.sort_by_key(|s|std::cmp::Reverse(s.len()));secrets.dedup();if auth=="yggdrasil"&&!offline{let injector=inside(root,"libraries/authlib-injector.jar")?;verify_file(&injector,&json!({}),"authlib-injector")?;let server=text(account,"yggdrasilServer");let url=reqwest::Url::parse(server).map_err(|_|"第三方认证地址无效")?;if url.scheme()!="https"||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||server.chars().any(char::is_control){return Err("第三方认证必须使用无凭据的 HTTPS 地址".into());}all.insert(0,format!("-javaagent:{}={server}",injector.to_string_lossy()));}
+    secrets.sort_by_key(|s|std::cmp::Reverse(s.len()));secrets.dedup();if auth=="yggdrasil"&&!offline{let injector=inside(root,"libraries/authlib-injector.jar")?;verify_file(&injector,&json!({}),"authlib-injector")?;let server=text(account,"yggdrasilServer");let url=reqwest::Url::parse(server).map_err(|_|"第三方认证地址无效")?;if url.scheme()!="https"||url.host_str().is_none()||!url.username().is_empty()||url.password().is_some()||server.chars().any(char::is_control){return Err("第三方认证必须使用无凭据的 HTTPS 地址".into());}all.insert(0,format!("-javaagent:{}={server}",java_path(&injector)?));}
     all.push(main.into());for(key,_)in targets {let value=text(options,key);let flag=format!("--{key}");if !value.is_empty()&&!game.iter().any(|s|s==&flag){game.push(flag);game.push(value.into());}}if fullscreen&&!game.iter().any(|s|s=="--fullscreen"){game.push("--fullscreen".into());}all.extend(game);all.extend(extra_args(options,"extraGameArgs")?);if all.iter().any(|s|s.contains('\0')){return Err("启动参数含 NUL".into());}Ok((all,secrets))
 }
 
@@ -1716,7 +1745,10 @@ pub async fn call(channel:&str,args:&[Value],settings:&Value,account:Option<&Val
     #[test]
     fn installer_paths_fix_argv_and_reject_foreign_jar_before_spawn() {
         let temp = TempRoot::new(); let java = std::env::current_exe().unwrap(); let jar = temp.0.join("installer.jar"); fs::write(&jar, b"PK\x03\x04FAKE_NOT_A_REAL_INSTALLER").unwrap();
-        let (_, args, cwd) = installer_paths(&java, &jar, &temp.0).unwrap(); assert_eq!(cwd, temp.0); assert_eq!(args, vec!["-jar".to_string(), jar.to_str().unwrap().into(), "--installClient".into(), temp.0.to_str().unwrap().into()]);
+        let (_, args, cwd) = installer_paths(&java, &jar, &temp.0).unwrap(); assert_eq!(cwd, temp.0);
+        // 交给 JVM 的路径已剥掉 `\\?\` 前缀（临时目录 fixture 规范化后正带这个前缀）。
+        assert_eq!(args, vec!["-jar".to_string(), java_path(&jar).unwrap(), "--installClient".into(), java_path(&temp.0).unwrap()]);
+        #[cfg(windows)] assert!(args.iter().all(|arg| !arg.contains("\\\\?\\")), "安装器参数不得残留 verbatim 前缀");
         let other = temp.0.join("foreign.jar"); fs::write(&other, b"PK\x03\x04FAKE").unwrap(); assert!(installer_paths(&java, &other, &temp.0).is_err()); fs::write(&jar, b"notjar").unwrap(); assert!(installer_paths(&java, &jar, &temp.0).is_err());
         let cancel = Arc::new(crate::downloads::Cancel::default()); cancel.stop(); assert!(run_installer(&java, &jar, &temp.0, cancel, Arc::new(|_| {})).is_err()); assert!(pick_installer_java(&json!({}), "target", 7).is_err());
         assert!(probe_java(&java).is_none(), "非 Java 测试程序退出非零，不能因为存在输出就当作成功探测");
@@ -1802,6 +1834,47 @@ pub async fn call(channel:&str,args:&[Value],settings:&Value,account:Option<&Val
         let actual = cache.lock().unwrap();
         assert_eq!(actual.as_ref().unwrap().generation, 1);
         assert_eq!(actual.as_ref().unwrap().list[0]["path"], "installed-java");
+    }
+    #[test]
+    fn jvm_paths_strip_windows_verbatim_prefix() {
+        // 回归：canonicalize 得到的游戏根带 `\\?\`，直接拼进类路径 / library_directory 时
+        // Forge 的 Bootstraplauncher 会抛 InvalidPathException: Illegal character [?]。
+        assert_eq!(java_path(Path::new("C:\\mc\\libraries")).unwrap(), "C:\\mc\\libraries");
+        #[cfg(windows)]
+        {
+            assert_eq!(java_path(Path::new("\\\\?\\C:\\mc\\libraries")).unwrap(), "C:\\mc\\libraries");
+            assert_eq!(java_path(Path::new("\\\\?\\UNC\\server\\share\\mc")).unwrap(), "\\\\server\\share\\mc");
+        }
+    }
+    #[test]
+    fn shared_asset_index_revision_mismatch_stays_launchable() {
+        // 回归：Forge 安装器固化的索引 5（sha1 e1e23f09…/size 413067）与官方当前修订
+        // （843dbe15…/413267）共用 assets/indexes/5.json，旧逻辑按固化值判死，实例永远
+        // 启动不了并提示「重新安装实例」。这里只放宽索引本身的修订，不放过坏文件与缺对象。
+        let temp = TempRoot::new();
+        let run = temp.0.join("versions/isolated");
+        let bytes = b"shared index object";
+        let hash = format!("{:x}", Sha1::digest(bytes));
+        let object = temp.0.join("assets/objects").join(&hash[..2]).join(&hash);
+        make_dir(object.parent().unwrap()).unwrap();
+        fs::write(&object, bytes).unwrap();
+        let index = json!({"objects":{"minecraft/sounds/a.ogg":{"hash":hash,"size":bytes.len()}}});
+        let encoded = serde_json::to_vec(&index).unwrap();
+        let index_path = temp.0.join("assets/indexes/shared.json");
+        make_dir(index_path.parent().unwrap()).unwrap();
+        fs::write(&index_path, &encoded).unwrap();
+        let pinned = json!({"assetIndex":{"id":"shared","sha1":"0".repeat(40),"size":encoded.len()+1}});
+        validate_assets(&pinned, &temp.0, &run, "shared").unwrap();
+        // 索引不是合法 JSON：仍须报错，不能把「修订不同」放宽成「内容可以不解析」。
+        fs::write(&index_path, b"{not json").unwrap();
+        assert!(validate_assets(&pinned, &temp.0, &run, "shared").is_err());
+        // 索引合法但对象缺失：仍须报错，不能把「修订不同」放宽成「资源可以缺」。
+        fs::write(&index_path, &encoded).unwrap();
+        fs::remove_file(&object).unwrap();
+        assert!(validate_assets(&pinned, &temp.0, &run, "shared").is_err());
+        // 索引文件本身缺失：保留原有的可读错误。
+        fs::remove_file(&index_path).unwrap();
+        assert!(validate_assets(&pinned, &temp.0, &run, "shared").unwrap_err().contains("缺少资源索引"));
     }
     #[test]
     fn legacy_resource_mapping_uses_the_actual_instance_directory() {

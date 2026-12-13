@@ -49,6 +49,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MSI（WiX）与 MSIX 清单只接受「三段纯数字」版本；dev / hotfix 这类带预发布段的版本
+      # 会把 MSI 与 MSIX 步骤直接判失败。这里先判一次通道，非纯数字时只出 NSIS + 便携 ZIP，
+      # 避免一个可选产物把整条 Windows 矩阵打红、连 NSIS 都传不上去。
+      - name: 判定版本通道
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $numeric = [bool]($v -match '^\d+\.\d+\.\d+$')
+          "numeric=$($numeric.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -105,8 +116,15 @@ jobs:
 
       # tauri.conf.json 的 beforeBuildCommand 会自行执行 npm run build:tauri:web。
       # 显式给 --target，产物落在 target/<triple>/release 下。
+      # 纯数字版本才带 MSI；dev / hotfix 版本跳过（见上面的版本通道判定）。
       - name: 构建 NSIS(.exe) + MSI
-        run: npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
+        shell: pwsh
+        run: |
+          if ('${{ steps.ver.outputs.numeric }}' -eq 'true') {
+            npx tauri build --target ${{ matrix.target }} --bundles nsis,msi
+          } else {
+            npx tauri build --target ${{ matrix.target }} --bundles nsis
+          }
 
       # 便携版：exe + easytier/ + portable.flag；启动器据此把数据与游戏目录放在解压目录。
       - name: 打包便携 ZIP
@@ -122,6 +140,7 @@ jobs:
       # Tauri 没有 MSIX 目标，用 Windows SDK 的 makeappx 单独封装；
       # 结构（exe + easytier/ + Assets + AppxManifest）与 NSIS 安装后的文件一致。
       - name: 封装 MSIX
+        if: steps.ver.outputs.numeric == 'true'
         shell: pwsh
         run: |
           $v = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
@@ -148,7 +167,7 @@ jobs:
       # PublisherDisplayName）换成 Partner Center 预留的那一组。三个变量没配就整段跳过，
       # 不影响正常出包；变量来源见仓库 Settings → Secrets and variables → Actions → Variables。
       - name: 封装商店 MSIX
-        if: vars.STORE_IDENTITY_NAME != ''
+        if: vars.STORE_IDENTITY_NAME != '' && steps.ver.outputs.numeric == 'true'
         shell: pwsh
         run: |
           $v = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
@@ -163,7 +182,7 @@ jobs:
             -Store
 
       - uses: actions/upload-artifact@v4
-        if: vars.STORE_IDENTITY_NAME != ''
+        if: vars.STORE_IDENTITY_NAME != '' && steps.ver.outputs.numeric == 'true'
         with:
           name: hcmcl-store-msix-${{ matrix.arch }}
           if-no-files-found: error
@@ -178,7 +197,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 与 Windows 矩阵同一判定：非纯数字版本不产商店 MSIX，这里也整段跳过，
+      # 免得 download-artifact 在空 pattern 上失败。
+      - name: 判定版本通道
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $numeric = [bool]($v -match '^\d+\.\d+\.\d+$')
+          "numeric=$($numeric.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
       - uses: actions/download-artifact@v4
+        if: steps.ver.outputs.numeric == 'true'
         with:
           pattern: hcmcl-store-msix-*
           path: store-msix
@@ -187,12 +217,14 @@ jobs:
       # 三个架构合成一个 bundle，商店按设备架构自动挑包；.msixupload 是 bundle 的 zip 封装，
       # 带符号时可让商店侧做崩溃分析。两者都接受，这里都出。
       - name: 合成 bundle 与上传文件
+        if: steps.ver.outputs.numeric == 'true'
         shell: pwsh
         run: |
           $v = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
           ./scripts/package-msix-bundle.ps1 -PackagesDir 'store-msix' -OutDir 'dist-store' -Version $v
 
       - uses: actions/upload-artifact@v4
+        if: steps.ver.outputs.numeric == 'true'
         with:
           name: hcmcl-store-upload
           if-no-files-found: error
@@ -201,6 +233,7 @@ jobs:
             dist-store/*.msixupload
 
       - name: 写入任务摘要
+        if: steps.ver.outputs.numeric == 'true'
         shell: pwsh
         run: |
           Add-Content $env:GITHUB_STEP_SUMMARY '### Microsoft Store 上传包'
@@ -386,21 +419,11 @@ jobs:
           body: |
             ## 更新日志
 
-            ### 新增
-            - **整合包更新**：从「资源下载 → 整合包」安装的实例会记录项目与版本；
-              项目详情页显示「已安装 vX」，有新版本时可一键「更新到 vY」（装为新实例，旧实例保留）。
-            - **Windows 便携版**：附带 `portable.flag` 的免安装 ZIP，设置/账号与游戏目录都在解压目录。
+            本版本的面向用户变更见仓库 [`CHANGELOG.md`](https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/blob/main/CHANGELOG.md)
+            对应版本小节；实现细节与验证边界见 [`plan.md`](https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/blob/main/plan.md)。
 
-            ### 修复
-            - 资源下载「版本」筛选支持并默认「全部」，不再强制锁定最新正式版。
-            - 修复导入到非默认版本目录的整合包实例无法删除（删除现在按目录定向，避免误删同名实例）。
-            - 整合包导出会写入真实加载器版本，导出再导入可还原 Fabric / Quilt / Forge / NeoForge。
-            - Forge 整合包只声明裸版本号（如 `47.2.0`）时自动绑定为 `1.20.1-47.2.0`。
-            - 单模组下载启用 HTTP/2 与大窗口；启动前静默补齐缺失前置（失败不阻断启动）。
-            - 实例管理新增「校验」：只读检查模组完整性与加载器类型/状态。
-
-            ### 性能
-            - 首帧静态启动骨架；页面按需加载；非首屏请求延后到空闲帧。
+            带预发布段（如 `-dev1` / `-hotfix1`）的版本只提供 NSIS、便携 ZIP 与 Linux / macOS 产物；
+            MSI / MSIX 需要三段纯数字版本，故不在该通道内。
 
             ## 产物
 

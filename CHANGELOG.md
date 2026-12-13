@@ -3,6 +3,28 @@
 本项目自 0.8.0 起主产品迁移为 **Tauri v2 + React + Rust**，Electron 版归档到 `HCMCL_old/`（仅本地保留，不入库）。
 下面按版本倒序记录面向用户的变更；内部实现细节与验证边界见 `plan.md`。
 
+## 0.8.4-hotfix1（修复实例管理「启动」失败，2026-12-13）
+
+热修复。只修 0.8.4 上「实例管理 → 启动」起不来的两处后端问题，不改界面与文案。
+
+### 修复
+- **资源索引修订被判死**：`assets/indexes/<id>.json` 按索引 id 共享文件名，而版本 JSON 固化的
+  `assetIndex.size/sha1` 只是写下它时的修订（1.20.1 的索引 5 就有 `e1e23f09…/413067` 与
+  `843dbe15…/413267` 两个）。以前按固化值判死并提示「资源索引大小校验失败，请重新安装实例」，
+  现在索引本身只要求存在且可解析，**索引里的每个资源对象仍逐个校验 hash/size**；索引缺失、
+  JSON 损坏、对象缺失照旧报错。
+- **JVM 参数带 `\\?\` 前缀**：启动根来自 `fs::canonicalize`，Windows 下带 verbatim 前缀，
+  被拼进类路径、`library_directory`、`-Djava.library.path`、`-javaagent` 与安装器
+  `-jar/--installClient` 后，Forge 的 Bootstraplauncher 抛
+  `InvalidPathException: Illegal character [?]`。现在交给 Java 前统一剥掉
+  （`\\?\C:\…` → `C:\…`，`\\?\UNC\srv\share` → `\\srv\share`）。
+
+### 打包
+- 版本号 `0.8.4-hotfix1`，Android `versionCode` 9881。
+- 带预发布段，**只出 NSIS、便携 ZIP、Linux（deb / AppImage）与 macOS（dmg）**；MSI / MSIX
+  需要三段纯数字版本，CI 会自动跳过这两个通道，不再让整条矩阵失败。
+- 真机 Windows + Forge 1.20.1 已验证：实例页点「启动」可进主菜单（Forge 47.4.28，5 个 mod）。
+
 ## 0.8.4（Java 自动安装修复、设置页刻度统一，2026-12-13）
 
 正式版。整合 0.8.4-dev1 的 Java 自动安装修复与 0.8.4-dev2 的设置页排版统一。

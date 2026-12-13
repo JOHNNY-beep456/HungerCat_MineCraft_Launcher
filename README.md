@@ -6,7 +6,24 @@
 
 ---
 
-## 当前版本：0.8.4
+## 当前版本：0.8.4-hotfix1
+
+热修复。只修 0.8.4 上「实例管理 → 启动」起不来的两处后端问题，界面与文案不变。
+
+- **资源索引修订不再被判死**：`assets/indexes/<id>.json` 按索引 id 共享文件名，版本 JSON 里固化的
+  `assetIndex.size/sha1` 只是写下它时的修订（1.20.1 索引 5 就有两个）。以前会报
+  「资源索引大小校验失败，请重新安装实例」；现在索引本身只要求存在且可解析，**索引里的每个资源
+  对象仍逐个按 hash/size 校验**，索引缺失、JSON 损坏、对象缺失照旧报错。
+- **JVM 参数去掉 `\\?\` 前缀**：Windows 下 canonicalize 出来的启动根带 verbatim 前缀，拼进类路径、
+  `library_directory`、`-Djava.library.path`、`-javaagent` 与安装器 `-jar/--installClient` 后，
+  Forge 的 Bootstraplauncher 会抛 `InvalidPathException: Illegal character [?]`。现在交给 Java 前
+  统一剥掉（`\\?\C:\…` → `C:\…`，`\\?\UNC\srv\share` → `\\srv\share`）。
+- **已验证**：真机 Windows + Forge 1.20.1，实例页点「启动」可进主菜单（Forge 47.4.28、5 个 mod）。
+- **版本号**：`0.8.4-hotfix1`（带预发布段，Android `versionCode` 9881）。
+- **产物**：CI 出 NSIS、便携 ZIP、Linux `deb` / `AppImage`、macOS `dmg`；MSI / MSIX 需要三段纯
+  数字版本，本次自动跳过（工作流按版本通道判定，不再让矩阵整体失败）。
+
+### 上一版：0.8.4（Java 自动安装修复、设置页刻度统一）
 
 正式版。整合 Java 自动安装修复与设置页字号 / 控件刻度统一。
 
