@@ -412,6 +412,13 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # 商店提交包（hcmcl-store-upload）也在 artifacts 里，但按约定不进 Release：
+      # 它是给 Partner Center 的 .msixupload / .msixbundle，直接放出去容易被当成侧载包下载。
+      # v0.8.5 首次出现泄漏（Release 正文自己写着「不在 Release 里」却仍被汇总），
+      # 因此在打包前先删掉；商店包继续只走 Actions Artifacts。
+      - name: 移除商店提交包，避免混入 Release
+        run: rm -f dist/*.msixbundle dist/*.msixupload dist/*.appxsym
+
       - uses: softprops/action-gh-release@v2
         with:
           draft: true

@@ -34,6 +34,8 @@
 - 全平台由 `build-tauri` 工作流统一构建：Windows x64 / x86 / arm64 的 NSIS、MSI、便携 ZIP、
   MSIX（自签名 + `.cer`），Linux `deb` / `AppImage`（x86_64 / aarch64 / armv7l deb），
   macOS `dmg`（Intel / Apple Silicon，未签名）；推 `v0.8.5` 标签后汇总为 Draft Release。
+- CI run `49243209211` 全绿，Release **v0.8.5**（25 个产物，非预发布、Latest）已于
+  2026-12-14 发布。
 
 ## 0.8.5-dev1（启动准备阶段可取消，2026-12-13）
 

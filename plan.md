@@ -2585,6 +2585,30 @@ MSIX。WiX（MSI）与 MSIX 清单的 `Identity/@Version` 只接受纯数字（�
 **发版形态**：`0.8.5` 是纯数字版本，MSI / MSIX 与商店包通道重新启用（`build-tauri` 工作流的
 「判定版本通道」会在 `^\d+\.\d+\.\d+$` 命中时走 `--bundles nsis,msi` 并封装 MSIX）。
 
-**过程记录**（结果回填见本节末尾）：待补。
+**过程记录**：
+- 本地 `main` 曾有两个未推送的 Revert 提交（撤回 0.8.4-hotfix1 的修复与文档），工作区里的
+  `runtime.rs` / `build-tauri.yml` 改动其实就是把远端已有内容重新写回。发版前先
+  `git reset --mixed origin/main` 丢弃这两个 revert，让提交只包含本轮真实改动（20 个文件），
+  避免历史里出现「修好 → 撤回 → 再修好」。
+- 提交 `c766428`（`feat: 0.8.5（启动准备阶段可取消，各启动入口统一禁用）`），推送 main 后
+  打 `v0.8.5` 标签触发 `build-tauri`，CI run **49243209211**。
+
+**结果**：
+- CI run **49243209211** 全部 9 个 job 成功：Windows x64 / x86 / arm64、Linux x86_64 / aarch64 /
+  armv7l、macOS（x86_64 + aarch64）、商店上传包、汇总到 Draft Release。
+- Draft Release 初版 **27 个产物**；其中 `.msixbundle` / `.msixupload` 按约定不应进 Release
+  （正文自己写着「不在 Release 里」），已从草稿删除，最终 **25 个**，与 v0.8.4 的构成逐项一致
+  （Windows 三架构 NSIS / MSI / MSIX / 便携 ZIP + `.cer` / `.sha256`，Linux 三 deb + 两 AppImage，
+  macOS 两 dmg）。
+- 正文换成 0.8.5 专用说明（含「准备阶段可取消」与 hotfix 修复、产物清单、未签名 / 未实测提示）后
+  发布为 **Latest**（2026-12-14T08:59:23Z），非预发布。
+- **顺带修掉一个工作流缺陷**：`汇总到 Draft Release` 的 `download-artifact` 会把
+  `hcmcl-store-upload` 一起拉进 `dist/`，于是商店包被塞进 Release。已在该 job 里加一步
+  `rm -f dist/*.msixbundle dist/*.msixupload dist/*.appxsym`（本次改动只影响后续发版，
+  0.8.5 的产物是人工删的）。
+
+**未验证**：macOS `dmg`、Linux `deb` / `AppImage`、MSIX 的真机安装与启动（只证明 CI 构建通过）；
+Windows 安装包覆盖安装 0.8.4 的升级路径；Android 本轮没有出 APK（`versionCode` 9883 只登记在
+`tauri.conf.json`，未跑 `android:build`）；启动取消的真实点检仍只有源码级验证（见第 79 节）。
 
 
