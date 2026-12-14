@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import type { InstalledVersion, SystemMemoryInfo, VersionDir } from '@shared/types'
 import type { TFunction } from '../i18n'
 import { activeGameDir, useAdaptivePolling, useApp, versionDirLabel } from '../store'
-import { useRuntime } from '../runtime'
+import { useRuntime, LAUNCH_CANCEL_SUPPORTED } from '../runtime'
 import { runWhenIdle } from '../startup'
 import { Avatar, Button, Icon, ProgressBar, Select } from '../components/ui'
 import { PlayerModel3D } from '../components/PlayerModel3D'
@@ -125,7 +125,14 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
   }, [launchLog])
 
-  const running = busy && (launchState === 'running' || launchState === 'launching' || launchState === 'downloading')
+  /**
+   * 准备阶段 = 进程尚未派发（starting / downloading / launching）。
+   *
+   * 这三段里再点一次「启动」只会换回后端的「游戏启动仍在准备或收尾」，所以主按钮改成
+   * 「取消启动」；只有真正进入 `running` 才显示「停止游戏」。
+   */
+  const preparing = busy && (launchState === 'starting' || launchState === 'downloading' || launchState === 'launching')
+  const running = busy && launchState === 'running'
 
   // PCL 风格启动进度：下载阶段取真实下载百分比，其余阶段用分阶段近似值。
   const progressPercent =
@@ -444,7 +451,22 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
                 {t('home.loginFirst')}
               </div>
             )}
-            {running ? (
+            {preparing && LAUNCH_CANCEL_SUPPORTED ? (
+              <Button variant="danger" icon="stop" size="lg" className="w-full rounded-2xl" onClick={stopLaunch}>
+                {t('home.cancelLaunch')}
+              </Button>
+            ) : preparing ? (
+              // 移动端后端不支持中途停止：保持启动按钮但禁用，避免点了必然报错。
+              <Button
+                variant="primary"
+                icon="play"
+                size="lg"
+                className="w-full rounded-2xl text-[16px]"
+                disabled
+              >
+                {t('home.launchMinecraft')}
+              </Button>
+            ) : running ? (
               <Button variant="danger" icon="stop" size="lg" className="w-full rounded-2xl" onClick={stopLaunch}>
                 {t('home.stopGame')}
               </Button>

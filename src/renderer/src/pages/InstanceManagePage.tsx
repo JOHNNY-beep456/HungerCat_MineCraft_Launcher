@@ -9,7 +9,7 @@ import type {
   InstanceVerifyResult
 } from '@shared/types'
 import { activeGameDir, useApp } from '../store'
-import { useRuntimeActions } from '../runtime'
+import { useLaunchGate, useRuntimeActions } from '../runtime'
 import { Segmented } from '../components/ui'
 import { formatInstallError } from '../mod-install-error'
 import { findMissingDependencies, type DepMissing } from './shared/mod-dependencies'
@@ -68,7 +68,9 @@ export function InstanceManagePage({
   onRename: (newId: string) => void
 }): JSX.Element {
   const { settings, selectedAccount, updateSettings, reloadSettings, t } = useApp()
-  const { launch } = useRuntimeActions()
+  const { launch, stopLaunch } = useRuntimeActions()
+  /** 启动阶段投影：本实例准备中 → 取消；其它情况禁用启动入口。 */
+  const gate = useLaunchGate()
 
   const [tab, setTab] = useState<Tab>('mods')
   const [loader, setLoader] = useState<string | null | undefined>(undefined)
@@ -486,6 +488,8 @@ export function InstanceManagePage({
 
   const doLaunch = (opts?: { world?: string; server?: string }): void => {
     if (!selectedAccount) return
+    // 启动流程进行中：本实例的按钮已换成「取消」，其它入口禁用，这里兜住旁路触发。
+    if (gate.phase) return
     // 不传 javaPath：由主进程按「Java 管理 → 自动检测」开关决定用哪个 Java。
     void launch({
       versionId,
@@ -718,12 +722,19 @@ export function InstanceManagePage({
     }
   }
 
+  /** 本实例正在准备启动 → 标题栏/版本页显示「取消」；其它启动流程占着时禁用启动入口。 */
+  const launchingThis = gate.versionId === versionId && gate.phase === 'preparing'
+  const launchBlocked = gate.phase !== null && !launchingThis
+
   return (
     <div className="flex h-full flex-col gap-5">
       <InstanceHeader
         versionId={versionId}
         disabled={disabled}
         loader={loader}
+        launching={launchingThis}
+        blocked={launchBlocked}
+        onCancel={stopLaunch}
         onBack={onBack}
         onLaunch={() => doLaunch()}
       />
@@ -834,6 +845,9 @@ export function InstanceManagePage({
             onRenameValueChange={setRenameValue}
             onRename={doRename}
             onToggleDisabled={toggleDisabled}
+            launching={launchingThis}
+            blocked={launchBlocked}
+            onCancel={stopLaunch}
             onLaunch={() => doLaunch()}
             onExport={() => setExportOpen(true)}
             onDeleteRequest={() => setDeleteConfirm(true)}
@@ -877,6 +891,7 @@ export function InstanceManagePage({
           <SavesPanel
             versionId={versionId}
             worlds={worlds}
+            blocked={launchBlocked || launchingThis}
             onLaunchWorld={(w) => doLaunch({ world: w })}
             onReload={reload}
           />

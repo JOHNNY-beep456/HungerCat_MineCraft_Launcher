@@ -21,6 +21,9 @@ export function VersionPanel({
   onRenameValueChange,
   onRename,
   onToggleDisabled,
+  launching,
+  blocked,
+  onCancel,
   onLaunch,
   onExport,
   onDeleteRequest
@@ -42,6 +45,11 @@ export function VersionPanel({
   onRenameValueChange: (v: string) => void
   onRename: () => void
   onToggleDisabled: () => void
+  /** 本实例正在准备启动：启动按钮换成「取消」。 */
+  launching: boolean
+  /** 别的实例在启动 / 启动仍在收尾：禁用启动入口。 */
+  blocked: boolean
+  onCancel: () => void
   onLaunch: () => void
   onExport: () => void
   onDeleteRequest: () => void
@@ -186,9 +194,21 @@ export function VersionPanel({
         </Button>
       </Row>
       <Row label={t('ins.launchGame')}>
-        <Button size="sm" variant="primary" icon="play" disabled={!selectedAccount || disabled} onClick={() => onLaunch()}>
-          {t('ins.launch')}
-        </Button>
+        {launching ? (
+          <Button size="sm" variant="danger" icon="stop" onClick={onCancel}>
+            {t('ins.cancel')}
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="primary"
+            icon="play"
+            disabled={!selectedAccount || disabled || blocked}
+            onClick={() => onLaunch()}
+          >
+            {t('ins.launch')}
+          </Button>
+        )}
       </Row>
       <Row label={t('ins.openVersionDir')}>
         <Button

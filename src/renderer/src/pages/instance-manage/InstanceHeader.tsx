@@ -7,12 +7,20 @@ export function InstanceHeader({
   versionId,
   disabled,
   loader,
+  launching,
+  blocked,
+  onCancel,
   onBack,
   onLaunch
 }: {
   versionId: string
   disabled: boolean
   loader: string | null | undefined
+  /** 本实例正在准备启动：启动按钮换成「取消」。 */
+  launching: boolean
+  /** 别的实例在启动 / 启动仍在收尾：禁用启动入口，避免重复启动报错。 */
+  blocked: boolean
+  onCancel: () => void
   onBack: () => void
   onLaunch: () => void
 }): JSX.Element {
@@ -30,9 +38,15 @@ export function InstanceHeader({
           {loader ? ` · ${loaderLabel(loader)}` : ''}
         </p>
       </div>
-      <Button size="sm" icon="play" disabled={!selectedAccount || disabled} onClick={onLaunch}>
-        {t('ins.launch')}
-      </Button>
+      {launching ? (
+        <Button size="sm" variant="danger" icon="stop" onClick={onCancel}>
+          {t('ins.cancel')}
+        </Button>
+      ) : (
+        <Button size="sm" icon="play" disabled={!selectedAccount || disabled || blocked} onClick={onLaunch}>
+          {t('ins.launch')}
+        </Button>
+      )}
     </div>
   )
 }

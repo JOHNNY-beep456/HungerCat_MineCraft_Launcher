@@ -17,6 +17,7 @@
   "home.memReserved": "预留 {n} GB",
   "home.loginFirst": "请先在「账号」页登录账号",
   "home.stopGame": "停止游戏",
+  "home.cancelLaunch": "取消启动",
   "home.launchMinecraft": "启动 Minecraft",
   "home.launchLog": "运行日志",
   "home.consoleEmpty": "启动游戏后，控制台输出将显示在这里。",

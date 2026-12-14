@@ -25,6 +25,25 @@ import { activeGameDir, useApp } from './store'
 const NATIVE_GAME_SUPPORTED = window.api?.platform !== 'ios'
 
 /**
+ * 启动准备阶段能否取消。
+ *
+ * 后端 `launch:stop` 对 Android 的进程内 JVM 明确返回「暂不支持中途停止」，所以在手机上
+ * 不提供「取消启动」，避免按钮点下去必失败；桌面的准备阶段可以安全取消（只撤票据、还没派发进程）。
+ */
+export const LAUNCH_CANCEL_SUPPORTED = window.api?.platform !== 'android' && window.api?.platform !== 'ios'
+
+/**
+ * 后端在「用户主动取消」时返回的文案判定。
+ *
+ * 覆盖 `游戏启动已取消`、`游戏启动已取消或重复派发` 与目录锁的 `操作已取消`。
+ * 取消是正常路径：不进入错误诊断，否则用户点一次「取消」就会收到一份「启动失败」报告。
+ */
+function isCancelMessage(message: string): boolean {
+  const text = message.toLowerCase()
+  return text.includes('取消') || text.includes('cancel')
+}
+
+/**
  * 在本地诊断报告之上，按设置追加 AI 分析。
  *
  * 设计要点：
@@ -106,6 +125,26 @@ interface RuntimeState {
 
 const RuntimeContext = createContext<RuntimeState | null>(null)
 
+/**
+ * 启动阶段的**轻量**投影：只含「哪个实例」与「准备/运行」，不随下载进度刷新。
+ *
+ * 实例列表等大列表原先只订阅 `RuntimeActions`（引用稳定）就是为了避免 80ms 级进度事件
+ * 让整页重渲染；但它们又需要知道「现在正在启动哪个实例」来把启动按钮换成取消、禁用其它入口。
+ * 单独一个上下文只在启动状态切换时变化，两边诉求都能满足。
+ */
+export interface LaunchGate {
+  /** 本次启动的实例 id；空闲时为 null。 */
+  versionId: string | null
+  /** `preparing` = 进程派发前（starting / downloading / launching）；`running` = 游戏已运行。 */
+  phase: 'preparing' | 'running' | null
+}
+
+const LaunchGateContext = createContext<LaunchGate>({ versionId: null, phase: null })
+
+export function useLaunchGate(): LaunchGate {
+  return useContext(LaunchGateContext)
+}
+
 /** 待导入整合包的来源：持久化的项目/版本 + 本次导入的建议目录与基础名（不落盘）。 */
 export type ModpackPendingOrigin = ModpackOrigin & { dirId?: string; baseName?: string }
 
@@ -159,6 +198,13 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
   const [modpackPending, setModpackPending] = useState<{ temp: string; probe: ModpackProbe; origin?: ModpackPendingOrigin } | null>(null)
   const [flyFrom, setFlyFrom] = useState<{ x: number; y: number; key: number } | null>(null)
   const pendingLaunchRef = useRef<LaunchOptions | null>(null)
+  /** 本次启动的实例 id：给实例列表/管理页判断「取消哪个启动」。 */
+  const [launchingVersionId, setLaunchingVersionId] = useState<string | null>(null)
+  /**
+   * 启动流程的同步守卫：`busy` 要等下一次渲染才生效，快速连点会在同一个事件循环里
+   * 通过两次检查；这里用 ref 在第一次点击时就占位，结束后由事件回调 / 停止确认释放。
+   */
+  const launchActiveRef = useRef(false)
 
   const download = useMemo(() => (downloads.length > 0 ? downloads[downloads.length - 1] : null), [downloads])
 
@@ -216,11 +262,17 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
       if (e.state === 'exited' || e.state === 'error') {
         setBusy(false)
         setLaunchPid(null)
+        // 一次启动已经收尾（无论正常退出、失败还是被取消）：释放防连点守卫。
+        launchActiveRef.current = false
+        setLaunchingVersionId(null)
         // 游戏退出后 AI 浮层不再需要，收起（有大厅时仍由联机 HUD 驱动）。
         void window.api.ai.setHudActive(false)
+        // 用户主动取消属于正常路径：把状态落成 exited，不生成「启动失败」报告。
+        const cancelled = e.state === 'error' && isCancelMessage(e.error ?? '')
+        if (cancelled) setLaunchState('exited')
         // 启动失败 / 非正常退出：先非侵入式提示「错误分析中…」，再按关键词分析日志
         // 生成可读报告；未能识别时报告里仍保留原始错误内容，直接输出给用户。
-        if (e.state === 'error' || (e.exitCode !== undefined && e.exitCode !== 0)) {
+        if (!cancelled && (e.state === 'error' || (e.exitCode !== undefined && e.exitCode !== 0))) {
           const logs = launchLogRef.current
           const error = e.error
           const exitCode = e.exitCode
@@ -298,9 +350,19 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
         // 进游戏了：让 AI 浮层可以显示（有大厅时联机 HUD 也在这扇窗里）。
         void window.api.ai.setHudActive(true)
       } catch (err) {
-        setLaunchState('error')
-        setLaunchLog([err instanceof Error ? err.message : String(err)])
-        setBusy(false)
+        const message = err instanceof Error ? err.message : String(err)
+        // 用户点了「取消启动」：落成 exited，不当作启动失败（否则会弹一份误报的诊断）。
+        if (isCancelMessage(message)) {
+          setLaunchState('exited')
+          setLaunchLog([message])
+          setBusy(false)
+          launchActiveRef.current = false
+          setLaunchingVersionId(null)
+        } else {
+          setLaunchState('error')
+          setLaunchLog([message])
+          setBusy(false)
+        }
       } finally {
         // 启动时的补全下载完成后（无论成功、失败还是取消），清理该版本的进度条目，
         // 避免「进度」页 / 控制台在下载结束后仍残留进度条。
@@ -317,6 +379,11 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
         setPlatformBlocked(true)
         return
       }
+      // 启动流程进行中（含进程派发前的准备阶段）：忽略后续触发。
+      // 此时界面上的按钮已经换成「取消启动」，这里只兜住键盘 / AI / 快速连续点击等旁路。
+      if (launchActiveRef.current) return
+      launchActiveRef.current = true
+      setLaunchingVersionId(opts.versionId)
       try {
         const check = await window.api.java.check(opts.versionId)
         if (!check.compatible) {
@@ -366,6 +433,9 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
     }
     setJavaPrompt(null)
     pendingLaunchRef.current = null
+    // 这条路径跳过了 `launch`，守卫与实例 id 要在这里补上（准备阶段同样显示「取消启动」）。
+    launchActiveRef.current = true
+    setLaunchingVersionId(opts.versionId)
     setBusy(true)
     launchLogRef.current = []
     setLaunchReport(null)
@@ -376,21 +446,46 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
       const path = await window.api.java.install(prompt.required)
       await doLaunch({ ...opts, javaPath: path })
     } catch (err) {
-      setLaunchState('error')
-      setLaunchLog([err instanceof Error ? err.message : String(err)])
-      setBusy(false)
+      const message = err instanceof Error ? err.message : String(err)
+      launchActiveRef.current = false
+      setLaunchingVersionId(null)
+      if (isCancelMessage(message)) {
+        setLaunchState('exited')
+        setLaunchLog([message])
+        setBusy(false)
+      } else {
+        setLaunchState('error')
+        setLaunchLog([message])
+        setBusy(false)
+      }
     }
   }, [javaPrompt, doLaunch])
 
   const cancelJavaPrompt = useCallback(() => {
     pendingLaunchRef.current = null
+    // 用户收起了 Java 引导：本次启动没有继续，释放防连点守卫，按钮回到「启动」。
+    launchActiveRef.current = false
+    setLaunchingVersionId(null)
     setJavaPrompt(null)
   }, [])
 
   const dismissPlatformBlocked = useCallback(() => setPlatformBlocked(false), [])
 
   const stopLaunch = useCallback(() => {
-    void window.api.launch.stop()
+    // 准备阶段点「取消启动」与运行中点「停止游戏」走同一条通道：后端 `launch:stop`
+    // 会先撤启动票据并等其收尾，再停进程。等它确认后再释放本地守卫，避免按钮
+    // 在取消尚未完成时又变回「启动」而被连点。
+    void window.api.launch.stop().then(() => {
+      launchActiveRef.current = false
+      setLaunchingVersionId(null)
+      // 准备阶段被取消：直接回到空闲；运行中的收尾仍由 `exited` 事件负责。
+      setLaunchState((prev) =>
+        prev === 'starting' || prev === 'downloading' || prev === 'launching' ? 'exited' : prev
+      )
+      setBusy(false)
+    }).catch(() => {
+      /* 超时 / 失败保留现状：真实结果仍由 launch:event 决定，不能伪报已停止 */
+    })
   }, [])
 
   const clearLog = useCallback(() => setLaunchLog([]), [])
@@ -441,10 +536,22 @@ export function RuntimeProvider({ children }: { children: ReactNode }): JSX.Elem
     [download, downloads, launchState, launchLog, launchPid, launchReport, analyzingReport, busy, installingId, javaPrompt, platformBlocked, flyFrom, modpackPending, actions]
   )
 
+  // 只随启动阶段切换的轻量投影：实例列表订阅它不会吃到 80ms 级下载进度。
+  // `busy` 参与判断：仅打开「安装 Java」引导（还没真正开始准备）时仍算空闲，列表保持可点。
+  const gate = useMemo<LaunchGate>(
+    () => ({
+      versionId: launchingVersionId,
+      phase: launchingVersionId && busy ? (launchState === 'running' ? 'running' : 'preparing') : null
+    }),
+    [launchingVersionId, launchState, busy]
+  )
+
   return (
-    <RuntimeActionsContext.Provider value={actions}>
-      <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>
-    </RuntimeActionsContext.Provider>
+    <LaunchGateContext.Provider value={gate}>
+      <RuntimeActionsContext.Provider value={actions}>
+        <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>
+      </RuntimeActionsContext.Provider>
+    </LaunchGateContext.Provider>
   )
 }
 

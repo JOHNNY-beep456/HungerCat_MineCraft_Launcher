@@ -3,6 +3,67 @@
 本项目自 0.8.0 起主产品迁移为 **Tauri v2 + React + Rust**，Electron 版归档到 `HCMCL_old/`（仅本地保留，不入库）。
 下面按版本倒序记录面向用户的变更；内部实现细节与验证边界见 `plan.md`。
 
+## 0.8.5（启动准备阶段可取消，2026-12-14）
+
+正式版。整合 `0.8.5-dev1` 的「准备阶段可取消」与 `0.8.4-hotfix1` 的实例启动修复
+（资源索引修订不再被判死、JVM 参数去掉 `\\?\` 前缀）。`0.8.4-hotfix1` 未单独发版，
+其修复内容从本版开始随正式包分发。
+
+### 修复
+- **准备阶段可以取消**：`starting` / `downloading` / `launching` 三个状态里，首页主按钮显示
+  「取消启动」（危险色 + 停止图标），点击走已有的 `launch:stop`；`running` 仍是「停止游戏」。
+  以前这几个阶段按钮一直是「启动 Minecraft」，连点两次就会收到后端的
+  「游戏启动仍在准备或收尾，请稍候」。
+- **所有启动入口共用一份阶段**：新增轻量 `LaunchGate` 上下文（只含 `{ versionId, phase }`，
+  不随 80ms 级下载进度更新）。正在准备的那个实例（实例列表 / 实例管理 / 存档「进入世界」）
+  按钮变「取消」，其它实例与其它入口直接禁用。
+- **取消不算失败**：取消后落到空闲态并跳过诊断上报，不再弹「启动失败」报告；
+  `launch()` 另有 ref 同步守卫，同一帧连点不会真的发两次请求。
+- **实例启动两处后端修复**（原 `0.8.4-hotfix1`）：`assets/indexes/<id>.json` 按 id 共享文件名，
+  版本 JSON 固化的 `assetIndex.size/sha1` 只是写下它时的修订，不再据此判死（索引内每个资源对象
+  仍逐个校验 hash/size）；交给 JVM 的路径统一剥掉 `\\?\` 前缀，Forge Bootstraplauncher 不再抛
+  `InvalidPathException`。
+
+### 说明
+- **Android 仍然没有取消**：`launch_stop` 对进程内 JVM 明确返回「暂不支持中途停止游戏」，
+  移动端准备阶段保持禁用按钮。
+- **自定义主页（iframe SDK）不在此列**：它已拿到 `starting / running / busy` 与 `stopLaunch`。
+
+### 打包
+- 版本号 `0.8.5`（纯数字，MSI / MSIX 可用），Android `versionCode` 9883。
+- 全平台由 `build-tauri` 工作流统一构建：Windows x64 / x86 / arm64 的 NSIS、MSI、便携 ZIP、
+  MSIX（自签名 + `.cer`），Linux `deb` / `AppImage`（x86_64 / aarch64 / armv7l deb），
+  macOS `dmg`（Intel / Apple Silicon，未签名）；推 `v0.8.5` 标签后汇总为 Draft Release。
+
+## 0.8.5-dev1（启动准备阶段可取消，2026-12-13）
+
+开发版。启动流程正在准备时，启动按钮换成「取消启动」，从入口堵掉「重复启动」导致的报错。
+
+### 修复
+- **准备阶段可以取消**：`starting` / `downloading` / `launching` 三个状态里，首页主按钮显示
+  「取消启动」（危险色 + 停止图标），点击走已有的 `launch:stop`；`running` 仍是「停止游戏」。
+  以前这几个阶段按钮一直是「启动 Minecraft」，连点两次就会收到后端的
+  「游戏启动仍在准备或收尾，请稍候」。
+- **实例列表 / 实例管理 / 存档快速启动同一套判定**：新增轻量 `LaunchGate` 上下文
+  （只含 `{ versionId, phase }`，不随 80ms 级下载进度更新）。
+  - 正在准备的那个实例：启动按钮变「取消」；
+  - 其它实例与其它启动入口：按钮直接禁用，不再把用户引到错误弹窗。
+- **取消不再弹「启动失败」诊断报告**：后端取消会以 `state: "error"` 的形式回一条取消文案，
+  前端识别后落到空闲态并跳过诊断上报；`launch:stop` 返回后也立即回到空闲。
+- **重复点击有同步守卫**：`launch()` 用 ref 在渲染生效前就占位，避免同一帧连点两次真的发两次请求。
+
+### 说明
+- **Android 仍然没有取消**：`launch_stop` 对进程内 JVM 明确返回「暂不支持中途停止游戏」，
+  所以移动端准备阶段保持禁用按钮，不显示取消。
+- **自定义主页（iframe SDK）不在本次范围**：它已拿到 `starting / running / busy` 与
+  `stopLaunch`，由主页自行决定交互。
+
+### 打包
+- 版本号 `0.8.5-dev1`，Android `versionCode` 9882（版本名不含 `beta`，直接取
+  `bundle.android.versionCode`）。本轮**不发版**（不打 tag、不推 Release）。
+- 本机已出 Windows x64 NSIS 安装包 `HungerCat MineCraft Launcher_0.8.5-dev1_x64-setup.exe`
+  （14.42 MiB，SHA-256 `4D13750D…25D2B0F`）；MSI / MSIX 需要三段纯数字版本，带 `dev1` 不适用。
+
 ## 0.8.4-hotfix1（修复实例管理「启动」失败，2026-12-13）
 
 热修复。只修 0.8.4 上「实例管理 → 启动」起不来的两处后端问题，不改界面与文案。

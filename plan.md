@@ -2516,3 +2516,75 @@ MSIX。WiX（MSI）与 MSIX 清单的 `Identity/@Version` 只接受纯数字（�
 
 **未验证**：macOS `dmg` 与 Linux `deb` 在真机上的安装/启动（仅 CI 构建通过）、商店包（本次按
 版本通道跳过）、热修复包覆盖安装 0.8.4 的升级路径。
+
+## 79. 启动准备阶段「启动 → 取消」（0.8.5-dev1，2026-12-13）
+
+**现象**：首页或实例列表连点「启动」，第二次收到后端
+`游戏启动仍在准备或收尾，请稍候`（`StartState::reserve` 拒绝重复派发）。
+
+**根因**（三条叠加，缺一都不会暴露）：
+- `starting / downloading / launching` 三个阶段的按钮文案一直是「启动 Minecraft」，用户看不出
+  「已经在启动」；只有 `running` 才变「停止游戏」。
+- `busy` 是 `setState`，要等下一帧渲染才生效；同一帧里的两次点击都能通过 `busy` 检查。
+- 实例列表 / 实例管理的启动按钮完全不知道启动状态（只判 `selectedAccount`），准备期间照样可点。
+
+**做法**（后端能力已齐全，只改前端）：
+1. **同步守卫**：`runtime.tsx` 新增 `launchActiveRef`，`launch()` / `installJavaAndLaunch()` 一进入
+   就置位，`exited / error`、取消分支与 `stopLaunch` 确认后释放。`busy` 继续负责界面呈现。
+2. **`LaunchGate` 轻量上下文**：只含 `{ versionId, phase }`，`phase = preparing | running | null`。
+   实例列表这类大列表要按「哪个实例在启动」改按钮，但不能订阅 `RuntimeContext`——那里每 80ms
+   有下载进度更新，整页会跟着重渲染。`LaunchGate` 只在启动阶段切换时变化。
+   - `phase` 的派生**必须让 `busy` 参与**：只看 `launchingVersionId` 的话，仅弹出「安装 Java」引导
+     （还没真正开始）就会把整页判成 preparing。
+3. **入口统一**：首页主按钮在 `preparing` 显示「取消启动」（新增 `home.cancelLaunch`，三语）；
+   实例列表卡片、实例管理标题栏、版本页、存档「进入世界」对**本实例**显示「取消」（复用已有
+   `ins.cancel`）、对其余实例与其余入口 `disabled`。
+4. **取消是正常路径**：后端取消会以 `state: "error"` 回一条取消文案，`isCancelMessage()`
+   （含「取消」或 `cancel`）命中后落成 `exited` 并**跳过 `diagnoseLaunch`**；`launch:stop` 返回后
+   立即回到空闲态。否则用户点一次「取消」就会收到一份「启动失败」诊断报告。
+
+**边界**：
+- **Android 不提供取消**：`launch_stop` 对进程内 JVM 明确返回「暂不支持中途停止游戏」，
+  用 `LAUNCH_CANCEL_SUPPORTED`（非 android / ios）决定是否显示取消按钮，移动端保持禁用按钮。
+- **自定义主页（iframe SDK）不改**：已向主页暴露 `starting / running / busy` 与 `stopLaunch`。
+- 不新增全局「正在启动」弹窗，沿用首页进度条与控制台阶段日志。
+
+**版本号**：`package.json` / `package-lock.json`（两处）/ `Cargo.toml` / `Cargo.lock` /
+`tauri.conf.json` → `0.8.5-dev1`；Android `versionCode` 9881 → **9882**（版本名不含 `beta`，
+`build.gradle.kts` 直接取 `bundle.android.versionCode`）。本轮**不打包、不发版、不提交**。
+
+**验证**：
+- `npm run typecheck` 0 错误；`node scripts/test-i18n.mjs` 14/0、`test-custom-rows.mjs` 9/0。
+- 本机 `npx tauri build --bundles nsis`（`NODE_OPTIONS` 置空后）通过：
+  `src-tauri/target/release/hcmcl-tauri.exe` 的 `FileVersion` / `ProductVersion` 均为 `0.8.5-dev1`，
+  出包 `HungerCat MineCraft Launcher_0.8.5-dev1_x64-setup.exe`（14.42 MiB）。
+- 用户随后要求「打包 win x64 安装版」，直接交付该次构建的产物（**没有源码晚于安装包**，
+  未重复构建）：主程序 PE machine `0x8664`（x64），安装包 SHA-256
+  `4D13750D77C8E391AC342D7A48153639EF8B28C7E67AC33E4CC19419025D2B0F`，
+  `fix-artifact-integrity.mjs --check` 379 个对象 0 个 Low。MSI / MSIX 需要三段纯数字版本，
+  `0.8.5-dev1` 不适用，故只有 NSIS。
+- 全量 `scripts/test-*.mjs` 仍有 5 个文件的既有红项（`test-tauri-ai-hud` 4、`test-tauri-homepage` 2、
+  `test-tauri-log-forwarding` 16、`test-tauri-progress` 10、`test-tauri-android-launcher` 1）。
+  成因是夹具漂移，与本轮无关：夹具的模块映射没有登记 `@shared/backend-text` / `./startup`，
+  以及 `package.json` 的 `android:build` 早已多出 `prepare-android-runtime` 段而断言未跟上。
+  本轮未修这些断言（不属当前范围），但也不能当作「全绿」上报。
+
+**未验证**：真机点检（首页连点是否只剩「取消启动」且不再出现重复启动提示、准备阶段取消后能否
+立刻再次启动、运行中「停止游戏」是否照常、实例列表「本实例取消 / 其它禁用」、zh-TW / en 文案是否溢出）
+在本次执行中未做；只做了类型检查、源码级测试与本机构建。启动取消的真实交互表现（尤其
+「取消后立刻重开」与 12 秒超时分支）仍待实际点一次确认。
+
+## 80. 0.8.5 正式版与全平台发版（2026-12-14，UTC+08:00）
+
+**内容**：0.8.5 = 第 79 节的「准备阶段可取消」+ 第 77 节的实例启动修复（原 `0.8.4-hotfix1`，
+该版未发版，标签已删除）。只改版本号与文档，不改功能代码。
+
+**版本号**：`package.json` / `package-lock.json`（两处）/ `Cargo.toml` / `Cargo.lock` /
+`tauri.conf.json` → `0.8.5`；Android `versionCode` 9882 → **9883**。
+
+**发版形态**：`0.8.5` 是纯数字版本，MSI / MSIX 与商店包通道重新启用（`build-tauri` 工作流的
+「判定版本通道」会在 `^\d+\.\d+\.\d+$` 命中时走 `--bundles nsis,msi` 并封装 MSIX）。
+
+**过程记录**（结果回填见本节末尾）：待补。
+
+

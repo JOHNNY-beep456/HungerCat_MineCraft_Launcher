@@ -5,12 +5,14 @@ import { displayVersionType } from '@shared/version-type'
 import { activeGameDir, allVersionDirs, useApp, versionDirLabel } from '../store'
 import { useAutoTranslate } from '../translate'
 import type { TFunction } from '../i18n'
-import { useRuntimeActions } from '../runtime'
+import { useLaunchGate, useRuntimeActions } from '../runtime'
 import { Button, Icon, LoadingState, Segmented, Select, Spinner } from '../components/ui'
 
 export function InstancesPage({ onManage }: { onManage: (versionId: string) => void }): JSX.Element {
   const { settings, selectedAccount, reloadSettings, t } = useApp()
-  const { launch } = useRuntimeActions()
+  const { launch, stopLaunch } = useRuntimeActions()
+  /** 启动阶段投影：只随启动切换变化，不订阅 80ms 级下载进度。 */
+  const gate = useLaunchGate()
   const [installed, setInstalled] = useState<InstalledVersion[] | null>(null)
   const [importing, setImporting] = useState(false)
   const [importMsg, setImportMsg] = useState<string | null>(null)
@@ -187,6 +189,8 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
 
   const doLaunch = (versionId: string, opts?: { world?: string; server?: string }): void => {
     if (!selectedAccount) return
+    // 启动流程进行中（准备或运行）：不再接受新的启动，按钮此时是取消 / 禁用。
+    if (gate.phase) return
     // 不传 javaPath：由主进程按「Java 管理 → 自动检测」开关决定用哪个 Java。
     void launch({
       versionId,
@@ -584,6 +588,9 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
                 <InstanceCard
                   v={v}
                   canLaunch={!!selectedAccount}
+                  launching={gate.versionId === v.id && gate.phase === 'preparing'}
+                  blocked={gate.phase !== null && !(gate.versionId === v.id && gate.phase === 'preparing')}
+                  onCancel={stopLaunch}
                   onManage={() => onManage(v.id)}
                   onLaunch={doLaunch}
                   onAddServer={() => openAddServer(v.id)}
@@ -991,12 +998,20 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
 function InstanceCard({
   v,
   canLaunch,
+  launching,
+  blocked,
+  onCancel,
   onManage,
   onLaunch,
   onAddServer
 }: {
   v: InstalledVersion
   canLaunch: boolean
+  /** 这个实例正在准备启动：按钮换成「取消」。 */
+  launching: boolean
+  /** 别的实例正在启动 / 当前有启动在收尾：启动入口禁用。 */
+  blocked: boolean
+  onCancel: () => void
   onManage: () => void
   onLaunch: (versionId: string, opts?: { world?: string; server?: string }) => void
   onAddServer: () => void
@@ -1049,15 +1064,27 @@ function InstanceCard({
         </Button>
         {/* 直接为该实例添加服务器：写入其 servers.dat，保存后卡片里即可一键进入 */}
         <Button size="sm" className="shrink-0" icon="server" onClick={onAddServer} title={t('ins.addServer')} />
-        <Button size="sm" variant="primary" icon="play" disabled={!canLaunch} onClick={() => onLaunch(v.id)}>
-          {t('ins.launch')}
-        </Button>
+        {launching ? (
+          <Button size="sm" variant="danger" icon="stop" onClick={onCancel}>
+            {t('ins.cancel')}
+          </Button>
+        ) : (
+          <Button size="sm" variant="primary" icon="play" disabled={!canLaunch || blocked} onClick={() => onLaunch(v.id)}>
+            {t('ins.launch')}
+          </Button>
+        )}
       </div>
 
       {(v.worlds.length > 0 || v.servers.length > 0) && (
         <div className="mt-3 space-y-2 border-t pt-3" style={{ borderColor: 'var(--divider)' }}>
           {v.worlds.map((w) => (
-            <QuickRow key={`w-${w}`} label={`${v.id} - ${w}`} icon="home" onPlay={() => onLaunch(v.id, { world: w })} />
+            <QuickRow
+              key={`w-${w}`}
+              label={`${v.id} - ${w}`}
+              icon="home"
+              disabled={blocked || launching}
+              onPlay={() => onLaunch(v.id, { world: w })}
+            />
           ))}
           {v.servers.map((s) => (
             <ServerRow
@@ -1066,6 +1093,7 @@ function InstanceCard({
               name={s.name}
               address={s.address}
               enabled={settings.showServerStatus}
+              disabled={blocked || launching}
               onPlay={() => onLaunch(v.id, { server: s.address })}
             />
           ))}
@@ -1087,12 +1115,15 @@ function ServerRow({
   name,
   address,
   enabled,
+  disabled = false,
   onPlay
 }: {
   versionId: string
   name: string
   address: string
   enabled: boolean
+  /** 启动流程进行中：禁用一键进入。 */
+  disabled?: boolean
   onPlay: () => void
 }): JSX.Element {
   const { t } = useApp()
@@ -1203,8 +1234,9 @@ function ServerRow({
       )}
       <button
         onClick={onPlay}
+        disabled={disabled}
         className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white transition-transform active:scale-90 no-drag"
-        style={{ background: 'var(--fill-primary)' }}
+        style={{ background: 'var(--fill-primary)', opacity: disabled ? 0.45 : 1, cursor: disabled ? 'default' : 'pointer' }}
         title={t('ins.quickLaunch')}
       >
         <Icon name="play" size={14} />
@@ -1364,7 +1396,18 @@ function sanitizeMotdHtml(html: string): string {
 }
 
 /** 存档条目：展示「实例名 - 存档名」并提供一键进入世界的播放按钮。 */
-function QuickRow({ label, icon, onPlay }: { label: string; icon: string; onPlay: () => void }): JSX.Element {
+function QuickRow({
+  label,
+  icon,
+  disabled = false,
+  onPlay
+}: {
+  label: string
+  icon: string
+  /** 启动流程进行中：禁用一键进入，避免重复启动。 */
+  disabled?: boolean
+  onPlay: () => void
+}): JSX.Element {
   const { t } = useApp()
   return (
     <div className="glass-soft flex items-center gap-2 rounded-xl px-3 py-2">
@@ -1372,8 +1415,9 @@ function QuickRow({ label, icon, onPlay }: { label: string; icon: string; onPlay
       <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>
       <button
         onClick={onPlay}
+        disabled={disabled}
         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white transition-transform active:scale-90 no-drag"
-        style={{ background: 'var(--fill-primary)' }}
+        style={{ background: 'var(--fill-primary)', opacity: disabled ? 0.45 : 1, cursor: disabled ? 'default' : 'pointer' }}
         title={t('ins.quickLaunch')}
       >
         <Icon name="play" size={14} />

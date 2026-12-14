@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "hcmcl-tauri"
-version = "0.8.4-hotfix1"
+version = "0.8.5"
 dependencies = [
  "base64 0.22.1",
  "cbc",

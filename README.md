@@ -6,9 +6,35 @@
 
 ---
 
-## 当前版本：0.8.4-hotfix1
+## 当前版本：0.8.5
 
-热修复。只修 0.8.4 上「实例管理 → 启动」起不来的两处后端问题，界面与文案不变。
+正式版。整合 `0.8.5-dev1` 的「准备阶段可取消」与 `0.8.4-hotfix1` 的实例启动修复。
+
+- **准备阶段可取消**：`starting` / `downloading` / `launching` 时首页主按钮显示「取消启动」
+  （危险色 + 停止图标），走已有的 `launch:stop`；`running` 仍是「停止游戏」。
+  以前这几个阶段按钮一直是「启动 Minecraft」，连点两次就会收到「游戏启动仍在准备或收尾，请稍候」。
+- **所有启动入口共用一份阶段**：新增轻量 `LaunchGate` 上下文（只含 `{ versionId, phase }`），
+  实例列表、实例管理、存档「进入世界」三处同步——正在准备的那个实例按钮变「取消」，
+  其它实例与其它入口直接禁用，不再把用户引到错误弹窗。
+- **取消不算失败**：取消后落到空闲态，不弹「启动失败」诊断报告；重复点击还有 ref 同步守卫，
+  同一帧连点不会真的发两次请求。
+- **实例启动两处后端修复**（原 `0.8.4-hotfix1`，该版未单独发版）：资源索引修订不再被判死、
+  JVM 参数去掉 `\\?\` 前缀（Forge Bootstraplauncher 的 `InvalidPathException`）。
+- **Android 没有取消**：后端 `launch_stop` 对进程内 JVM 明确不支持中途停止，移动端准备阶段
+  保持禁用按钮。自定义主页（iframe SDK）已有 `starting / running / busy` 与 `stopLaunch`，自行处理。
+- **版本号**：`0.8.5`（纯数字，MSI / MSIX 可用），Android `versionCode` 9883。
+- **产物**：CI 全平台构建——Windows 三架构 NSIS / MSI / 便携 ZIP / MSIX，Linux `deb` / `AppImage`
+  （x86_64、aarch64、armv7l deb），macOS `dmg`（Intel / Apple Silicon，未签名）；推 `v0.8.5`
+  标签后汇总为 Draft Release。
+
+### 上一版：0.8.5-dev1（启动准备阶段可取消）
+
+开发版，先于正式版验证「准备阶段取消 + 各入口禁用」这套交互；本轮只在本机出过 Windows x64
+NSIS 安装包，未发版。Android `versionCode` 当时为 9882。
+
+### 更早：0.8.4-hotfix1（修复实例管理「启动」失败）
+
+该版未单独发版，修复内容已随 0.8.5 分发，保留作变更记录：
 
 - **资源索引修订不再被判死**：`assets/indexes/<id>.json` 按索引 id 共享文件名，版本 JSON 里固化的
   `assetIndex.size/sha1` 只是写下它时的修订（1.20.1 索引 5 就有两个）。以前会报
@@ -23,7 +49,7 @@
 - **产物**：CI 出 NSIS、便携 ZIP、Linux `deb` / `AppImage`、macOS `dmg`；MSI / MSIX 需要三段纯
   数字版本，本次自动跳过（工作流按版本通道判定，不再让矩阵整体失败）。
 
-### 上一版：0.8.4（Java 自动安装修复、设置页刻度统一）
+### 更早：0.8.4（Java 自动安装修复、设置页刻度统一）
 
 正式版。整合 Java 自动安装修复与设置页字号 / 控件刻度统一。
 

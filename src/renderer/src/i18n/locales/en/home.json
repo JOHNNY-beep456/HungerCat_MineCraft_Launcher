@@ -17,6 +17,7 @@
   "home.memReserved": "Reserved {n} GB",
   "home.loginFirst": "Please sign in from the Accounts page first",
   "home.stopGame": "Stop game",
+  "home.cancelLaunch": "Cancel launch",
   "home.launchMinecraft": "Launch Minecraft",
   "home.launchLog": "Runtime log",
   "home.consoleEmpty": "Console output will appear here after you launch the game.",

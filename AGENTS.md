@@ -12,7 +12,7 @@
 | 技术栈 | 主产品为 Tauri v2 + Rust + React/TypeScript；**Electron 版已归档到 `HCMCL_old/`（2026-11-14），不再随根构建**，仅作对照；Lite 为独立产品 |
 | 样式 | **单文件** `src/renderer/src/index.css`（4000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
 | 服务端 | PHP，位于 `server/`，**gitignore，不入库**，手动部署 |
-| 当前版本 | 以 `package.json` 为准；当前 `0.8.4-hotfix1`（Android versionCode 9881），批次进度及验证时间点见 `plan.md` 第 43–78 节 |
+| 当前版本 | 以 `package.json` 为准；当前 `0.8.5`（Android versionCode 9883），批次进度及验证时间点见 `plan.md` 第 43–80 节 |
 | 社区版 | HCMCL CE 在独立仓库 `JOHNNY-beep456/HCMCL-CE`；本地 `HCMCL CE/` 是独立 Git 仓库，父仓库 `.gitignore` 已排除，禁止在父仓库内提交其文件；CE 已合并进原服务端（`server/ce/` 模块、`server/pages/` 页面、`api.php` 的 `/api/v1`、`data.json` 的 `ce` 字段、`server/admin/` 审核标签） |
 
 ```bash
@@ -708,6 +708,31 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 
 **验证边界**：真机 Windows + Forge 1.20.1 已实际起窗（`Minecraft* Forge 1.20.1`，Forge 47.4.28，
 5 个 mod，主菜单正常）；其它加载器/版本的同类路径未逐个复测。
+
+### 4.15 启动准备阶段：按钮必须变「取消」，其它入口直接禁用
+
+**现象**：在首页或实例列表连点「启动」，第二次会收到后端
+`游戏启动仍在准备或收尾，请稍候`（`StartState::reserve` 拒绝第二次派发）。以前
+`starting / downloading / launching` 三个阶段的按钮文案一直是「启动 Minecraft」，用户看不出
+「已经在启动了」，而 `busy` 要等一次渲染才生效，第一帧的连点能真发两次请求。
+
+**做法**（0.8.5-dev1 起，`src/renderer/src/runtime.tsx`）：
+- **`launchActiveRef` 同步守卫**：`launch()` / `installJavaAndLaunch()` 一进来就置位，
+  不等 `setState`；`exited / error / 取消` 与 `stopLaunch` 确认后释放。**不要**改成只看
+  `launchState` 判断，那就是回到「渲染前可重复点击」。
+- **`LaunchGate` 是单独一个轻量上下文**（`{ versionId, phase }`，`phase` 只有
+  `preparing | running | null`）。实例列表这类大列表要按「哪个实例在启动」改按钮，
+  但不能订阅 `RuntimeContext`——那里每 80ms 就有下载进度更新，整页会跟着重渲染。
+- **`phase` 必须让 `busy` 参与**：只按 `launchingVersionId` 判断的话，仅弹出「安装 Java」引导
+  （还没真正开始）就会把列表判成 preparing。当前是 `launchingVersionId && busy` 才给 phase。
+- **入口三处共用同一份 gate**：首页主按钮在 `preparing` 显示「取消启动」（`home.cancelLaunch`），
+  实例列表 / 实例管理 / 存档「进入世界」对**本实例**显示「取消」（复用 `ins.cancel`）、
+  对其余入口 `disabled`。新增启动入口时照此接 gate，不要各写一套状态。
+- **取消不算失败**：后端取消会以 `state: "error"` 回一条取消文案，`isCancelMessage()` 命中后
+  落到 `exited` 并**跳过 `diagnoseLaunch`**，否则用户点一次「取消」会收到一份「启动失败」诊断报告。
+- **Android 不提供取消**：`launch_stop` 对进程内 JVM 明确返回「暂不支持中途停止游戏」，
+  所以用 `LAUNCH_CANCEL_SUPPORTED`（非 android / ios）决定是否显示取消按钮，移动端保持禁用。
+- 自定义主页（iframe SDK）已经拿到 `starting / running / busy` 与 `stopLaunch`，不在此列。
 
 ---
 
