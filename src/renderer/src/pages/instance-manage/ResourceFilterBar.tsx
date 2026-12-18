@@ -12,6 +12,7 @@ export function ResourceFilterBar({
   resFilter,
   onResFilterChange,
   filterOptions,
+  afterFilters,
   checking,
   checkedCount,
   onRecheck,
@@ -26,6 +27,8 @@ export function ResourceFilterBar({
   resFilter: ResFilter
   onResFilterChange: (v: ResFilter) => void
   filterOptions: Array<{ value: ResFilter; label: string }>
+  /** 紧跟在筛选项后面渲染的内容（模组分栏放「校验」按钮）。 */
+  afterFilters?: React.ReactNode
   checking: boolean
   checkedCount: number
   onRecheck: () => void
@@ -43,6 +46,7 @@ export function ResourceFilterBar({
   return (
     <div className="glass-soft flex flex-wrap items-center gap-2 rounded-2xl px-3 py-2">
       <Segmented value={resFilter} onChange={onResFilterChange} options={filterOptions} />
+      {afterFilters && <span className="flex items-center gap-2">{afterFilters}</span>}
       <span className="ml-auto flex items-center gap-2">
         {checking ? (
           <>

@@ -685,6 +685,8 @@ export interface LauncherSettings {
    *   winui2 WinUI 2（UWP / Win10）风格：直角控件 + Acrylic 亚克力 + 紧凑密度
    *   winui3 WinUI 3（Win11）风格：8px 圆角 + Mica 云母 + 宽松密度 + Segoe UI Variable
    *   minecraft 我的世界（基岩版）风格：全直角 + 2px 立体倒角 + 库存面板灰 + 像素字体
+   *   tui    文本界面（TUI）风格：黑底 + 蓝色盒线框面板 + 黄色高亮 + 等宽字体，固定深色
+   *   cli    命令行风格：黑底白字 + 青色强调 + 等宽字体 + 方块光标，固定深色
    *   win10  Win10 桌面：自动全屏，功能以桌面图标呈现，双击打开
    * 用单一字段表达「相斥」，避免多个布尔同时为真。
    */
@@ -699,6 +701,8 @@ export interface LauncherSettings {
     | 'winui3'
     | 'minecraft'
     | 'pcl2'
+    | 'tui'
+    | 'cli'
     | 'win10'
   /**
    * Material Design 3 风格类型（仅在 experimental = 'material' 时生效）：

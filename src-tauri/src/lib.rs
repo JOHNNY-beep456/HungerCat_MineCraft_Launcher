@@ -600,6 +600,7 @@ pub fn run() {
             {
                 desktop::init(app.handle());
                 desktop_shell::init(app.handle());
+                catalog::init(app.handle());
             }
             debug::init(app);
             devmode::init(app.handle());

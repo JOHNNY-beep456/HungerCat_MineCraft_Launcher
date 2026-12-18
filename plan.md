@@ -2611,4 +2611,154 @@ MSIX。WiX（MSI）与 MSIX 清单的 `Identity/@Version` 只接受纯数字（�
 Windows 安装包覆盖安装 0.8.4 的升级路径；Android 本轮没有出 APK（`versionCode` 9883 只登记在
 `tauri.conf.json`，未跑 `android:build`）；启动取消的真实点检仍只有源码级验证（见第 79 节）。
 
+## 81. TUI 与命令行主题（0.8.6-dev1，2026-12-18，UTC+08:00）
+
+**内容**：「设置 → 外观 → 主题」新增两套终端观感的皮肤，`tui` 与 `cli`；版本号升到 `0.8.6-dev1`，
+本机出 Windows x64 NSIS 安装包。不提交、不推送、不发版。
+
+**做法**（皮肤登记清单已写进 `AGENTS.md` §4.4.1）：
+- **登记**：`types.ts` 的 `experimental` 联合类型、`storage.rs` 的 `experimental` 枚举、`rows.tsx` 的
+  `SkinThemeRow` 选项、三语 `core.json`（`settings.row.tui` / `settings.row.cli`）、`SKIN_LOCKS`
+  （两套都接管主题色与背景，`{ accent: true, background: true }`）。
+- **固定深色**（用户确认）：`@shared/settings` 新增 `FIXED_DARK_SKINS = ['tui', 'cli']` 与
+  `isFixedDarkSkin()`；`store.tsx` 的 `theme` memo 在 `settings` 为空的早退之后、壁纸色调判断之前，
+  命中即返回 `'dark'`。这样 `data-theme`、`effectiveTheme`、迷你窗和所有 `[data-theme='dark']` 规则
+  一致走深色，CSS 里不需要逐条对抗浅色规则。
+- **样式**（`index.css`，插在 pcl2 段之后、「移动日志原生模态层」之前）：两段都以 `[data-skin='<id>']`
+  为作用域，令牌不分 `[data-theme]` 档，并声明 `color-scheme: dark`。
+  - 共用：等宽字体栈（Cascadia Mono / Cascadia Code / Consolas → 新宋体 `NSimSun` / `SimSun` → 雅黑兜底，
+    新宋体在小字号下按点阵渲染，是 cmd.exe 里中文的样子）；`#root *` 圆角归零；
+    关闭毛玻璃、`::before/::after` 高光、`.cursor-glow`、`.blob`；按钮与窗口按钮无过渡、按下不缩放；
+    大标题 22px、字距归零、无投影；`.app-background` 纯色并隐藏壁纸 `::before`。
+  - **字符感（用户反馈「需要有字符感」后的第二版）**：初版只是「蓝色直角面板 + 黄高亮」，读起来仍是 GUI。
+    现在 TUI 的面板边框用 12 层 `background-image` 渐变拼成 ASCII 框——四角各一个 5px 十字（`+`），
+    四边各一串 7px 短画、间隔 3px 的虚线（`-` / `|`），首尾各让出 5px 给角上的 `+`；按钮 `border: 0`、
+    背景透明，文字由 `.btn::before` / `::after` 包上 `[ ` ` ]`（负外边距抵消 `.btn` 的 `gap`），
+    主按钮黄底黑字连括号一起黑；输入框是面板上挖出的黑色底块，聚焦时整块反白成黄底黑字；
+    导航项隐藏图标、只留文字，当前项黄色反白；标题栏是 DOS 菜单条（`#b8b8b8` 灰底黑字），
+    其上的状态灯换成黑底灰字；窗口底部是功能键栏 `1启动游戏  2主页  3资源下载 …`（蓝底黄字，
+    序号黑底黄字，点击即切换页面，当前页整块反白）。
+  - 命令行（用户反馈「要真的和命令行界面一模一样」后的第二版）：初版仍是「深灰面板 + 描边」。
+    现在整窗一块黑（`#0c0c0c`），面板 `background: transparent`、只留 1px `#2a2e33` 分隔线（像 tmux 分屏线）；
+    输入框无框、只有底线；按钮写成 `[ 命令 ]`，悬停整块反白（灰白底黑字），主按钮青底黑字；
+    导航项隐藏图标，每项前预留 2ch 的 `>` 位置、当前项才显示 `>` 且字为青色、底为 `#1b2126`；
+    大标题前加 `$ `（青色）；标题栏是终端标签条（`#1f1f1f` 深灰、灰字、隐藏 logo 图标）；
+    窗口最底下固定一行 `PS C:\Users\{当前账号名，未登录为 user}>` 加闪烁的方块光标，
+    `[data-reduced-motion='true']` 下光标静止。
+- **`TerminalDock` 组件**（`src/renderer/src/components/TerminalDock.tsx`）：渲染上述窗口底部那一行
+  （TUI 功能键栏 / 命令行提示符），在 `App.tsx` 外壳的纵向 flex 容器（新增 `app-body` 类）里作为最后一项，
+  仅 `!mobile && !minimal` 且皮肤为 `tui` / `cli` 时渲染；文案复用已有的 `nav.*` key，不新增 i18n 键。
+
+**版本号**：`package.json` / `package-lock.json`（两处）/ `Cargo.toml` / `Cargo.lock` /
+`tauri.conf.json` → `0.8.6-dev1`；Android `versionCode` 9883 → **9884**。
+
+**验证**：
+- `npm run typecheck` 通过；`node scripts/test-i18n.mjs` 14/0、`test-custom-rows.mjs` 9/0（第二版样式改完后重跑，结果相同）。
+- 打包前 `node scripts/fix-artifact-integrity.mjs --check`：379 个对象，0 个是 Low。
+- 本机 `npx tauri build --bundles nsis`（`NODE_OPTIONS` 置空后）通过（Rust release 3m10s）：
+  `src-tauri/target/release/hcmcl-tauri.exe` 的 `FileVersion` / `ProductVersion` 均为 `0.8.6-dev1`，
+  PE machine `0x8664`（x64）；安装包 `HungerCat MineCraft Launcher_0.8.6-dev1_x64-setup.exe`
+  15,117,303 字节（14.42 MiB），SHA-256
+  `B3C627D8642A4F6FA781512E45BC1E00E29B36E2D064C928ED81435356EFF9FF`（第二版样式重新打包后的值；
+  打包前完整性检查仍为 0 个 Low，打包后未再复查）；
+- 全量 `scripts/test-*.mjs` 本轮未重跑；第 79 节记录的 5 个既有红项（`test-tauri-ai-hud`、
+  `test-tauri-homepage`、`test-tauri-log-forwarding`、`test-tauri-progress`、`test-tauri-android-launcher`）
+  未修，不能当作全绿。
+
+**未验证**：两套主题的真机观感——各页面在等宽字体下中文与数字的混排、弹窗与下拉浮层、
+浅色 / 跟随系统设置下是否确实保持深色、迷你窗与调试日志窗、极简模式切回普通模式后皮肤是否恢复、
+「减少动态效果」下光标是否静止。本轮只做了类型检查、源码级测试与本机构建，没有启动界面逐页看过。
+用户随后提供了 TUI 风格的实机截图（首页、左侧导航 + 底部功能键栏），确认皮肤已能正常渲染。
+
+## 82. TUI 风格去掉常规导航栏与 0.8.6-dev2（2026-12-18，UTC+08:00）
+
+**现象**（用户截图，红框标出左侧导航）：TUI 风格下左侧的常规导航与底部功能键栏重复——同一组页面
+出现两次，侧栏还占掉一整列宽度。
+
+**做法**：`App.tsx` 新增 `tuiDock = !mobile && !minimal && settings.experimental === 'tui'`；
+`TopNav`（上 / 下位置）与 `Sidebar`（左 / 右位置）的渲染条件都加上 `!tuiDock`。
+TUI 风格下导航只由底部功能键栏承担，内容区占满整行。移动端没有功能键栏、极简模式下皮肤不生效，
+这两种情况 `tuiDock` 为假，常规导航照常显示。侧栏里的账号入口与运行模式提示随侧栏一起不显示，
+账号页可从功能键栏进入。命令行风格不改，仍有常规导航。
+
+**版本号**：`package.json` / `package-lock.json`（两处）/ `Cargo.toml` / `Cargo.lock` /
+`tauri.conf.json` → `0.8.6-dev2`；Android `versionCode` 9884 → **9885**。
+
+**验证**：`npm run typecheck` 通过；打包前后 `node scripts/fix-artifact-integrity.mjs --check` 均为 379 个对象 0 个 Low；
+本机 `npx tauri build --bundles nsis`（`NODE_OPTIONS` 置空后）通过：`hcmcl-tauri.exe` 的 `FileVersion` /
+`ProductVersion` 均为 `0.8.6-dev2`，PE machine `0x8664`；安装包 `HungerCat MineCraft Launcher_0.8.6-dev2_x64-setup.exe`
+15,113,702 字节（14.41 MiB），SHA-256 `CB3DE4B173F4C8A33F9F50FC3C3CA401734A5F90C32E464A3E342D79EEB36488`。
+本轮未重跑 `scripts/test-*.mjs`。
+
+**追加（2026-12-19）：实例管理页「校验」按钮并入筛选栏。** 用户截图（命令行风格，模组分栏）指出
+「校验」独占在筛选项下方一行，应放到「可更新」右侧的空位。做法：`ResourceFilterBar` 新增可选插槽
+`afterFilters`，紧跟 `Segmented` 之后渲染（更新检测状态仍靠 `ml-auto` 贴在行尾）；
+`InstanceManagePage` 把校验按钮与结果摘要传进该插槽，`verifyError` 与加载器 / 问题明细仍留在下方。
+该行是 `flex-wrap`，窄窗口下自然折行。对所有主题生效，版本号未变（仍为 `0.8.6-dev2`）。
+验证：`npm run typecheck` 通过，`test-custom-rows.mjs` 9/0、`test-mod-compat.mjs` 7/0；
+未启动界面查看。
+
+**追加（2026-12-19）：按用户要求以同一版本号重新打包 win x64。** 安装包路径不变，旧包被覆盖：
+`HungerCat MineCraft Launcher_0.8.6-dev2_x64-setup.exe` 15,114,791 字节（14.41 MiB），
+SHA-256 `249E6185CE61B1B9906E778642C4D2F2E88FE82B32BE8C41AD8FCC7B886ABB7F`
+（取代上面记录的 `CB3DE4B1…`）。打包前后完整性检查均为 0 个 Low；`hcmcl-tauri.exe` 的
+`FileVersion` / `ProductVersion` 为 `0.8.6-dev2`，PE machine `0x8664`。
+
+## 83. 资源下载遇到重定向时先询问（2026-12-19，UTC+08:00）
+
+**现象**：资源下载（模组安装、导出、整合包、资源更新）遇到 302 等重定向会直接报
+「资源下载返回 HTTP 302」并停止——`catalog.rs` 的下载客户端设的是 `redirect::Policy::none`。
+
+**做法**（`src-tauri/src/catalog.rs`）：
+- `redirect_location` 解析 `Location` 并做安全检查：只接受标准 HTTPS（无账号密码、端口为空或 443、
+  无片段、无控制字符、非空），相对地址按当前地址补全。
+- `follow_redirects`：响应是 3xx 时逐跳询问并跟随，最多 5 跳（`MAX_REDIRECTS`），超出报「重定向次数过多」。
+- `confirm_redirect` → `ask_redirect`：桌面端在主线程上弹原生对话框（标题「资源下载重定向」，
+  正文列出新地址与原地址，按钮「继续下载 / Continue」「取消 / Cancel」，父窗口为 `main`），
+  异步任务用 oneshot 等结果；导出路径可被取消信号打断。用户同意的主机记进 `REDIRECT_APPROVED`，
+  本次运行内同一主机不再询问；拒绝时报「资源下载返回 HTTP 302：重定向到 <主机> 后未获确认，已停止」。
+- 主进程句柄由 `catalog::init(app.handle())` 登记（`lib.rs` 桌面 setup 分支，`REDIRECT_APP`）。
+  没有句柄时（移动端、单元测试）`ask_redirect` 直接返回 false，行为与旧版一致。
+- 接入两处：`download_temp`（模组 / Fabric API 安装）与 `write_export_download`
+  （`catalog/install`、`desktop_export`、`mobile_files`、`resource_updates/apply`、`modpack/remote` 共用）。
+
+**验证**：
+- 新增单元测试 `redirect_location_only_accepts_plain_https`（https 与相对地址通过；空、http、带账号、
+  非 443 端口、带片段、含控制字符均拒绝）通过。
+- `cargo test --lib catalog::`：80 通过、2 失败（`catalog::install::tests::real_writer_cancel_ipc_drop_and_close_keep_all_owners_until_join`、
+  `…offline_translate_cancel_or_ipc_drop_joins_real_writer_before_releasing_owners`）；这两个测试用的是
+  本地假传输、不经过网络与重定向逻辑，断言的是任务尚未结束等时序条件，单独重跑各 1 次均通过，
+  判断为并行跑时的时序抖动，与本次改动无关，未修。
+- 真实 302 场景（对话框外观、同意后是否下载成功、批量安装只问一次）**未验证**：没有可用的会返回 302 的
+  官方地址，也没有启动界面触发。
+
+**版本**：升到 `0.8.6-dev3`（2026-12-19，按用户要求），Android `versionCode` 9885 → **9886**
+（五处文件同改：`package.json`、`package-lock.json` 两处、`Cargo.toml`、`Cargo.lock`、`tauri.conf.json`）。
+本机 `npx tauri build --bundles nsis`（`NODE_OPTIONS` 置空后）通过：`hcmcl-tauri.exe` 的 `FileVersion` /
+`ProductVersion` 为 `0.8.6-dev3`，PE machine `0x8664`；安装包 `HungerCat MineCraft Launcher_0.8.6-dev3_x64-setup.exe`
+15,131,817 字节（14.43 MiB），SHA-256 `F2B7EDBD147A7D4433B7D078B3ACD36832045113E95D3CCDB87FA64E23603AA7`。
+打包前后完整性检查均为 0 个 Low，`npm run typecheck` 通过。真实 302 场景仍未验证。未提交、未推送、未发版。
+
+**未验证**：改动后的 TUI 首页及其它页面在没有侧栏时的排版、导航栏位置为上 / 下时的表现，本轮未启动界面查看。
+
+## 84. 0.8.6 正式版与全平台发版（2026-12-19，UTC+08:00）
+
+**内容**：把 `0.8.6-dev1`（TUI 与命令行主题）、`0.8.6-dev2`（TUI 去掉常规导航栏）、
+`0.8.6-dev3`（下载重定向先询问）以及此前的「校验按钮并入筛选栏」合并为正式版 `0.8.6`，
+五处版本号同改，`tauri.conf.json` 的 `versionCode` 9886 → **9887**。
+工作区中 `runtime.tsx` / `InstanceHeader.tsx` / `SavesPanel.tsx` 三个文件仅 EOL 差异，已 `git checkout` 还原，不进提交。
+
+**发版形态**：提交并推送 main，打 `v0.8.6` 标签触发 `.github/workflows/build-tauri.yml`；
+纯数字版本号命中「判定版本通道」的 `^\d+\.\d+\.\d+$`，Windows 三架构出 NSIS + MSI + 便携 ZIP + MSIX，
+Linux 出 deb / AppImage，macOS 出 dmg，汇总到 Draft Release 后去商店包、发布为 Latest。
+
+**过程记录**：
+- （待回填：提交哈希、标签、CI run、Release 时间、产物数）
+
+**结果**：
+- （待回填）
+
+**未验证**：`0.8.6` 的 Windows 安装包真机覆盖安装、MSI / MSIX 安装、macOS dmg 与 Linux deb / AppImage 启动；
+TUI / 命令行主题的实机观感；重定向弹窗真实 302 场景；Android 本轮未出 APK（versionCode 9887 仅登记）。
+
 

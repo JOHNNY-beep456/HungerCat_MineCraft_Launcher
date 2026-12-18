@@ -765,6 +765,21 @@ export function InstanceManagePage({
             updatableCount={updatableCount}
             selectedCount={selectedCount}
             allSelected={allSelected}
+            afterFilters={
+              /* 模组「校验」：完整性指纹 + 加载器类型/版本配置状态。按钮紧跟在筛选项后面。 */
+              tab === 'mods' ? (
+                <>
+                  <button className="btn btn-secondary h-8 px-3 text-[13px]" disabled={verifying} onClick={() => void runVerify()}>
+                    {verifying ? t('ins.verifying') : t('ins.verify')}
+                  </button>
+                  {verify && (
+                    <span className="caption" style={{ opacity: 0.7 }}>
+                      {t('ins.verifySummary', { ok: verify.mods.filter((m) => m.jarOk).length, total: verify.mods.length })}
+                    </span>
+                  )}
+                </>
+              ) : undefined
+            }
             batch={batch}
             onToggleAll={toggleSelectAll}
             onUpdateSelected={() => void applyUpdates(selectedUpdates.map(updateTarget))}
@@ -778,19 +793,9 @@ export function InstanceManagePage({
         </>
       )}
 
-      {/* 模组「校验」：完整性指纹 + 加载器类型/版本配置状态 */}
+      {/* 模组「校验」的结果明细（按钮本体在筛选栏里，见 ResourceFilterBar 的 afterFilters） */}
       {tab === 'mods' && (
         <div className="shrink-0 flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <button className="btn btn-secondary h-8 px-3 text-[13px]" disabled={verifying} onClick={() => void runVerify()}>
-              {verifying ? t('ins.verifying') : t('ins.verify')}
-            </button>
-            {verify && (
-              <span className="caption" style={{ opacity: 0.7 }}>
-                {t('ins.verifySummary', { ok: verify.mods.filter((m) => m.jarOk).length, total: verify.mods.length })}
-              </span>
-            )}
-          </div>
           {verifyError && (
             <div role="alert" className="caption rounded-xl px-3 py-2" style={{ background: 'var(--fill-secondary)' }}>
               {verifyError}

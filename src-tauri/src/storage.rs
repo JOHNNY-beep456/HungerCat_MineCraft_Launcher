@@ -940,7 +940,7 @@ fn validate_setting(key: &str, value: &Value) -> Result<()> {
     let enumeration: Option<&[&str]> = match key {
         "theme" | "multiplayerTheme" => Some(&["light", "dark", "system"]),
         "mode" => Some(&["normal", "local", "minimal"]),
-        "experimental" => Some(&["off", "mica", "mac", "frosted", "material", "github", "winui2", "winui3", "minecraft", "pcl2", "win10"]),
+        "experimental" => Some(&["off", "mica", "mac", "frosted", "material", "github", "winui2", "winui3", "minecraft", "pcl2", "tui", "cli", "win10"]),
         "materialStyle" => Some(&["baseline", "you", "expressive"]),
         "githubStyle" => Some(&["system", "light", "dark", "dimmed", "light-hc", "dark-hc"]),
         "navPosition" => Some(&["top", "bottom", "left", "right"]),

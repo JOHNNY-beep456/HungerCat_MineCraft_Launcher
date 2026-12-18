@@ -68,7 +68,7 @@ function LockedWrap({ locked, children }: { locked: boolean; children: ReactNode
 
 function AccentRow(): JSX.Element {
   const { settings, updateSettings, t } = useApp()
-  // 自带主色的皮肤（github / minecraft / winui2 / winui3）会覆盖 --fill-primary
+  // 自带主色的皮肤（github / minecraft / winui2 / winui3 / pcl2 / tui / cli）会覆盖 --fill-primary
   const locked = skinTakesOver(settings).accent
   return (
     <Row label={t('settings.row.accent')} desc={locked ? t('settings.skin.locked') : undefined}>
@@ -96,7 +96,7 @@ function AccentRow(): JSX.Element {
 
 function BackgroundRow(): JSX.Element {
   const { settings, updateSettings, theme, t } = useApp()
-  // 固定/隐藏整窗背景的皮肤（github / material / minecraft / winui2 / winui3 / win10）
+  // 固定/隐藏整窗背景的皮肤（github / material / minecraft / winui2 / winui3 / pcl2 / tui / cli / win10）
   const locked = skinTakesOver(settings).background
   return (
     <Row
@@ -710,7 +710,7 @@ export function UapisKeyRow(): JSX.Element {
 /* ================================================================== */
 
 /**
- * 界面主题（皮肤）：从八套观感里选一套，`off` = 扁平化（默认观感）。
+ * 界面主题（皮肤）：从十一套观感里选一套，`off` = 扁平化（默认观感）。
  *
  * 以前这里是九个开关——单选却用开关表达，必须靠「打开一个自动关掉别的」来维持互斥，
  * 读起来像可以多选，换一套还得点两下。现在改成下拉；`off` 作为首选项，语义就是
@@ -747,6 +747,8 @@ function SkinThemeRow(): JSX.Element {
             { value: 'winui2', label: t('settings.row.winui2') },
             { value: 'minecraft', label: t('settings.row.minecraft') },
             { value: 'pcl2', label: t('settings.row.pcl2') },
+            { value: 'tui', label: t('settings.row.tui') },
+            { value: 'cli', label: t('settings.row.cli') },
           ]}
         />
       </Row>

@@ -16,6 +16,7 @@ import { ModpackImportDialog } from './components/ModpackImportDialog'
 import { SecurityBlockedOverlay } from './components/SecurityBlockedOverlay'
 import { SecurityEngineNotice } from './components/SecurityEngineNotice'
 import { CursorGlow } from './components/CursorGlow'
+import { TerminalDock } from './components/TerminalDock'
 import { DownloadOrb } from './components/DownloadOrb'
 import { MultiplayerSession } from './components/MultiplayerSession'
 import { AiToolPrompt } from './components/AiToolPrompt'
@@ -172,6 +173,9 @@ function Shell(): JSX.Element {
   const frosted = !minimal && settings.experimental === 'frosted'
   // 与设置页共用生效值，保证导航位置的显示与实际布局一致；移动端强制底部导航。
   const navPosition = mobile ? 'bottom' : effectiveNavPosition(settings)
+  // TUI 风格：导航由窗口底部的功能键栏承担（TerminalDock），不再重复显示常规的侧栏 / 顶栏。
+  // 移动端没有功能键栏、极简模式下皮肤不生效，这两种情况仍显示常规导航。
+  const tuiDock = !mobile && !minimal && settings.experimental === 'tui'
 
   // 「模糊玻璃」：把 90px 模糊一次性烘焙成贴图（详见 blob-texture.ts）。
   // 不烘焙时每帧都要重算整层模糊，实测只有 ~14fps。
@@ -243,13 +247,13 @@ function Shell(): JSX.Element {
             {/* 自定义标题栏只在桌面渲染：移动端用系统状态栏，不提供最小化 / 关闭等窗口操作。 */}
             {!mobile && <TitleBar onLogoDoubleClick={() => setOnboardingOpen(true)} />}
 
-            <div className={`flex h-full flex-col ${mobile ? 'pt-0' : 'pt-12'}`}>
+            <div className={`app-body flex h-full flex-col ${mobile ? 'pt-0' : 'pt-12'}`}>
               {/* 导航栏位置（上 / 下 / 左 / 右）：横条与竖栏互斥显示。
                   横向时贴在内容上方或下方，竖向时贴在内容左侧或右侧。 */}
-              {navPosition === 'top' && <TopNav active={page} onNavigate={navigate} side="top" />}
+              {navPosition === 'top' && !tuiDock && <TopNav active={page} onNavigate={navigate} side="top" />}
 
               <div className="flex min-h-0 flex-1">
-                {navPosition === 'left' && (
+                {navPosition === 'left' && !tuiDock && (
                   <div className="w-[224px] shrink-0">
                     <Sidebar active={page} onNavigate={navigate} side="left" />
                   </div>
@@ -289,14 +293,19 @@ function Shell(): JSX.Element {
                   </motion.div>
                 </main>
 
-                {navPosition === 'right' && (
+                {navPosition === 'right' && !tuiDock && (
                   <div className="w-[224px] shrink-0">
                     <Sidebar active={page} onNavigate={navigate} side="right" />
                   </div>
                 )}
               </div>
 
-              {navPosition === 'bottom' && <TopNav active={page} onNavigate={navigate} side="bottom" />}
+              {navPosition === 'bottom' && !tuiDock && <TopNav active={page} onNavigate={navigate} side="bottom" />}
+
+              {/* 终端类皮肤（TUI / 命令行）窗口底部的固定行：功能键栏 / 提示符。 */}
+              {!mobile && !minimal && (settings.experimental === 'tui' || settings.experimental === 'cli') && (
+                <TerminalDock active={page} onNavigate={navigate} />
+              )}
             </div>
 
             <DownloadOrb onNavigate={navigate} />

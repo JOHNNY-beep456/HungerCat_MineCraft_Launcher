@@ -272,6 +272,8 @@
   "settings.row.winui2": "WinUI 2 風格（Win10）",
   "settings.row.minecraft": "我的世界風格",
   "settings.row.pcl2": "PCL2主題",
+  "settings.row.tui": "TUI 風格",
+  "settings.row.cli": "命令行風格",
   "settings.skin.locked": "目前主題已接管此項，切換其它主題後可修改",
   "settings.exp.github.system": "跟隨主題",
   "settings.exp.github.light": "Light",

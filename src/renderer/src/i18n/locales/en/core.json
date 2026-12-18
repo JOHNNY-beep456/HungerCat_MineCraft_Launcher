@@ -272,6 +272,8 @@
   "settings.row.winui2": "WinUI 2 style (Win10)",
   "settings.row.minecraft": "Minecraft style",
   "settings.row.pcl2": "PCL2 theme",
+  "settings.row.tui": "TUI style",
+  "settings.row.cli": "Command line style",
   "settings.skin.locked": "Taken over by the current theme; switch to another theme to change it",
   "settings.exp.github.system": "Follow theme",
   "settings.exp.github.light": "Light",

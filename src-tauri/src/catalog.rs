@@ -844,6 +844,11 @@ pub(crate) async fn write_export_download(bound: BoundDownload, file: File, canc
             _ = sender.closed() => return Err("资源导出写入任务已停止".into()),
             response = client.get(&bound.url).timeout(Duration::from_secs(180)).send() => response.map_err(|_| "资源导出连接失败，请检查网络与证书")?,
         };
+        if response.status().is_redirection() {
+            let start = Url::parse(&bound.url).map_err(|_| "资源导出地址无效")?;
+            response = follow_redirects(client, response, &start, Some(cancel.as_ref())).await?;
+            cancel.check()?;
+        }
         if response.status() != reqwest::StatusCode::OK { return Err(format!("资源导出返回 HTTP {}", response.status().as_u16())); }
         if response.content_length().is_some_and(|size| size != bound.size) { return Err("资源导出响应大小与官方元数据不一致".into()); }
         let mut received = 0u64;
@@ -907,10 +912,91 @@ fn hash_matches(path: &Path, expected: &BoundDownload) -> Result<()> {
 struct TempDownload { path: PathBuf, committed: bool }
 impl Drop for TempDownload { fn drop(&mut self) { if !self.committed { let _ = fs::remove_file(&self.path); } } }
 
+/// 资源下载遇到 3xx 时不直接失败：先把新地址给用户看，同意后再跟随。
+/// 桌面端启动时由 `init` 登记主进程句柄；没有登记（移动端、测试）时无从询问，按「未确认」处理，
+/// 行为与从前的直接报错一致。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+static REDIRECT_APP: OnceLock<AppHandle> = OnceLock::new();
+/// 本次运行里用户已同意跟随的主机：批量安装同一个 CDN 上的多个文件时只问一次。
+static REDIRECT_APPROVED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+const MAX_REDIRECTS: usize = 5;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn init(app: &AppHandle) { let _ = REDIRECT_APP.set(app.clone()); }
+
+/// 解析重定向目标并做安全检查：只接受标准 HTTPS，不带账号、片段与控制字符。
+fn redirect_target(current: &Url, response: &reqwest::Response) -> Result<Url> {
+    let location = response.headers().get(reqwest::header::LOCATION).and_then(|value| value.to_str().ok()).ok_or("资源下载重定向缺少地址")?;
+    redirect_location(current, location)
+}
+fn redirect_location(current: &Url, location: &str) -> Result<Url> {
+    if location.is_empty() || location.chars().any(char::is_control) { return Err("资源下载重定向地址无效".into()); }
+    let next = current.join(location).map_err(|_| "资源下载重定向地址无效")?;
+    if next.scheme() != "https" || next.port().is_some_and(|port| port != 443) || !next.username().is_empty()
+        || next.password().is_some() || next.fragment().is_some() {
+        return Err("资源下载重定向目标不安全，已停止".into());
+    }
+    Ok(next)
+}
+
+/// 同一个目标主机本次运行只问一次；用户拒绝时返回带目标主机的错误，说明为什么停下。
+async fn confirm_redirect(from: &Url, to: &Url, cancel: Option<&crate::downloads::Cancel>) -> Result<bool> {
+    let host = to.host_str().ok_or("资源下载重定向目标缺少主机")?.to_ascii_lowercase();
+    if REDIRECT_APPROVED.lock().map(|set| set.contains(&host)).unwrap_or(false) { return Ok(true); }
+    let approved = ask_redirect(from, to, cancel).await?;
+    if approved { if let Ok(mut set) = REDIRECT_APPROVED.lock() { set.insert(host); } }
+    Ok(approved)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn ask_redirect(from: &Url, to: &Url, cancel: Option<&crate::downloads::Cancel>) -> Result<bool> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let Some(app) = REDIRECT_APP.get() else { return Ok(false); };
+    let body = format!(
+        "资源下载地址被重定向，是否继续下载？\n新地址：{to}\n原地址：{from}\n\n資源下載位址被重新導向，是否繼續下載？\nThe download was redirected. Continue?"
+    );
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let handle = app.clone(); let callback_app = handle.clone();
+    // 原生对话框必须在主线程上创建；异步任务只等结果，不阻塞主线程。
+    handle.run_on_main_thread(move || {
+        let mut dialog = callback_app.dialog().message(body).title("资源下载重定向 / 資源下載重新導向 / Download redirected")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("继续下载 / Continue".into(), "取消 / Cancel".into()));
+        if let Some(main) = callback_app.get_webview_window("main") { dialog = dialog.parent(&main); }
+        dialog.show(move |ok| { let _ = send.send(ok); });
+    }).map_err(|_| "资源下载重定向确认失败".to_owned())?;
+    let answer = match cancel {
+        Some(cancel) => tokio::select! { biased; _ = cancel.cancelled() => return Err("导出下载已取消".into()), value = receive => value },
+        None => receive.await,
+    };
+    answer.map_err(|_| "资源下载重定向确认已中断".to_string())
+}
+#[cfg(any(target_os = "android", target_os = "ios"))]
+async fn ask_redirect(_from: &Url, _to: &Url, _cancel: Option<&crate::downloads::Cancel>) -> Result<bool> { Ok(false) }
+
+/// 响应是 3xx 时逐跳询问并跟随；返回第一个非 3xx 的响应。
+async fn follow_redirects(client: &Client, mut response: reqwest::Response, start: &Url, cancel: Option<&crate::downloads::Cancel>) -> Result<reqwest::Response> {
+    let mut current = start.clone();
+    for _ in 0..MAX_REDIRECTS {
+        if !response.status().is_redirection() { return Ok(response); }
+        let code = response.status().as_u16();
+        let next = redirect_target(&current, &response)?;
+        if !confirm_redirect(&current, &next, cancel).await? {
+            return Err(format!("资源下载返回 HTTP {code}：重定向到 {} 后未获确认，已停止", next.host_str().unwrap_or("?")));
+        }
+        response = client.get(next.clone()).timeout(Duration::from_secs(30)).send().await
+            .map_err(|_| "资源下载连接失败，请检查网络与证书".to_owned())?;
+        current = next;
+    }
+    Err("资源下载重定向次数过多".into())
+}
+
 async fn download_temp(bound: &BoundDownload, temporary: &Path) -> Result<()> {
     official_download_url(&bound.url, bound.source)?;
     let client = transfer_client()?;
     let response = client.get(&bound.url).timeout(Duration::from_secs(30)).send().await.map_err(|error| if error.is_timeout() { "资源下载超时".to_owned() } else { "资源下载连接失败，请检查网络与证书".to_owned() })?;
+    let start = Url::parse(&bound.url).map_err(|_| "资源下载地址无效")?;
+    let response = follow_redirects(client, response, &start, None).await?;
     if !response.status().is_success() { return Err(format!("资源下载返回 HTTP {}", response.status().as_u16())); }
     if response.content_length().map(|size| size != bound.size).unwrap_or(false) { return Err("资源下载响应大小与官方元数据不一致".into()); }
     let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(temporary).await.map_err(|_| "无法创建资源下载临时文件")?;
@@ -1907,6 +1993,18 @@ pub async fn call<R: Runtime>(app: &AppHandle<R>, channel: &str, args: &[Value],
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redirect_location_only_accepts_plain_https() {
+        let current = Url::parse("https://cdn.modrinth.com/data/a/file.jar").unwrap();
+        let target =|location: &str| redirect_location(&current, location);
+        assert_eq!(target("https://edge.forgecdn.net/files/1/2/a.jar").unwrap().host_str(), Some("edge.forgecdn.net"));
+        assert_eq!(target("/data/b/file.jar").unwrap().as_str(), "https://cdn.modrinth.com/data/b/file.jar");
+        for bad in ["", "http://cdn.modrinth.com/a.jar", "https://user:pw@cdn.modrinth.com/a.jar",
+            "https://cdn.modrinth.com:8443/a.jar", "https://cdn.modrinth.com/a.jar#x", "https://cdn.modrinth.com/a\n.jar"] {
+            assert!(target(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn enrichment_project_picking_and_pack_search_name() {

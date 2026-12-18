@@ -58,7 +58,19 @@ export const SKIN_LOCKS: Partial<Record<SkinId, { accent?: boolean; background?:
   winui2: { accent: true, background: true },
   winui3: { accent: true, background: true },
   win10: { background: true },
-  pcl2: { accent: true, background: true }
+  pcl2: { accent: true, background: true },
+  tui: { accent: true, background: true },
+  cli: { accent: true, background: true }
+}
+
+/**
+ * 固定深色的皮肤：终端观感没有「浅色档」，无论「外观 → 明暗」设成什么，都按深色渲染。
+ * 由 store 的 theme 判定读取（data-theme / effectiveTheme 随之一致走深色）。
+ */
+export const FIXED_DARK_SKINS: readonly SkinId[] = ['tui', 'cli']
+
+export function isFixedDarkSkin(skin: SkinId | undefined): boolean {
+  return skin !== undefined && FIXED_DARK_SKINS.includes(skin)
 }
 
 /** 取某皮肤接管的项（未列出的皮肤表示两项都尊重用户设置）。 */

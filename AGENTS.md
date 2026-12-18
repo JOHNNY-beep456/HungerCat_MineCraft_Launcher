@@ -12,7 +12,7 @@
 | 技术栈 | 主产品为 Tauri v2 + Rust + React/TypeScript；**Electron 版已归档到 `HCMCL_old/`（2026-11-14），不再随根构建**，仅作对照；Lite 为独立产品 |
 | 样式 | **单文件** `src/renderer/src/index.css`（4000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
 | 服务端 | PHP，位于 `server/`，**gitignore，不入库**，手动部署 |
-| 当前版本 | 以 `package.json` 为准；当前 `0.8.5`（Android versionCode 9883），批次进度及验证时间点见 `plan.md` 第 43–80 节 |
+| 当前版本 | 以 `package.json` 为准；当前 `0.8.6`（Android versionCode 9887），批次进度及验证时间点见 `plan.md` 第 43–84 节 |
 | 社区版 | HCMCL CE 在独立仓库 `JOHNNY-beep456/HCMCL-CE`；本地 `HCMCL CE/` 是独立 Git 仓库，父仓库 `.gitignore` 已排除，禁止在父仓库内提交其文件；CE 已合并进原服务端（`server/ce/` 模块、`server/pages/` 页面、`api.php` 的 `/api/v1`、`data.json` 的 `ce` 字段、`server/admin/` 审核标签） |
 
 ```bash
@@ -416,6 +416,8 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
   grep -n -A2 'name = "hcmcl-tauri"' src-tauri/Cargo.lock
   grep -n '"version": "0.8.1-dev1"\|versionCode' src-tauri/tauri.conf.json
   ```
+- **用户只说「打包 win x64」时版本号不动**：按当前版本号重新打 NSIS x64 包，同名安装包会被覆盖，
+  之前记录的 SHA-256 随之失效，`plan.md` 里要改成最新一次的值并注明是同版本号重打。
 - 提交前的最低验证：`npm run typecheck` + 全量 `node scripts/test-*.mjs` + `npm run build:tauri:web`。
 - **商店列表素材在 `assets/store/`**（9:16 竖版海报 1080×1920 等），**不进任何打包产物**，
   只在 Partner Center 后台上传；改这些图不需要重跑构建，但别把它们塞进 `src-tauri/` 的
@@ -458,6 +460,30 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
 **改完必须 `JSON.parse` 校验**再落盘。回归测试：`node scripts/test-i18n.mjs`。
 `locales/ja/` 目前是空目录（既无 `meta.json` 也无分片），i18n 的自动发现不会把它当成可选语言；
 新增键只需覆盖 zh-CN / zh-TW / en，但不要顺手删掉该目录。
+
+### 4.4.1 新增一套皮肤要登记的地方
+
+皮肤由 `settings.experimental` 单字段表达，少登记一处就会出现「下拉里没有 / 保存被拒 / 明暗不一致」：
+
+1. `src/shared/types.ts` 的 `experimental` 联合类型（连同上方的说明注释）；
+2. `src-tauri/src/storage.rs` 里 `validate_setting` 的 `experimental` 枚举——**漏了保存设置会被后端以
+   「设置 experimental 的类型或取值无效」拒绝**；
+3. `src/shared/settings.ts` 的 `SKIN_LOCKS`（皮肤若接管主题色 / 背景要登记，否则设置页不会置灰、
+   壁纸仍会盖在皮肤背景上）；
+4. `src/renderer/src/pages/settings/rows.tsx` 的 `SkinThemeRow` 下拉选项；
+5. 三语 `core.json` 的 `settings.row.<id>`；
+6. `src/renderer/src/index.css` 里以 `[data-skin='<id>']` 为作用域的一整段（模板见 `minecraft` / `pcl2` /
+   `tui` / `cli` 段）。
+
+没有浅色档的皮肤（终端观感的 `tui` / `cli`）另外登记在 `@shared/settings` 的 `FIXED_DARK_SKINS`：
+`store.tsx` 的 `theme` 判定据此直接走深色，CSS 里就不必逐条对抗浅色规则。
+
+终端类皮肤的「字符感 / 终端感」不要靠 border 实现：`border` 画出来的是连续细线，读起来仍是 GUI。
+`tui` 段用 12 层 `background-image` 渐变拼出一段段 `-`、`|` 与四角 `+`，按钮文字用 `.btn::before/::after`
+包上 `[ ` ` ]`（伪元素是 flex 子项，要用负外边距抵消 `.btn` 的 `gap`）；窗口底部那一行由
+`components/TerminalDock.tsx` 渲染（TUI 功能键栏 / 命令行提示符），在 `App.tsx` 外壳的纵向 flex 容器里
+作为最后一项，仅桌面且非极简时渲染。TUI 风格下常规导航（侧栏 / 顶栏）不再渲染，导航只由功能键栏承担
+（`App.tsx` 的 `tuiDock`）。中文字体在这两套皮肤里落到 `NSimSun`（小字号点阵渲染）。
 
 ### 4.5 资源更新是「按类型分栏 + 串行应用」
 
@@ -540,6 +566,16 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
      `<Suspense fallback={<PageFallback />}>`。占位刻意留空（本地 chunk 只要几毫秒，画「加载中」反而闪）。
   改完看 `npm run build:tauri:web` 的产物：`App-*.js` 应保持在 160 kB 量级，
   若某次改动把它顶回 400 kB，说明有页面又被静态引入了。
+- **实例管理页的筛选栏是「一行」**：全部 / 已启用 / 已禁用 / 可更新，以及紧跟其后的内容，都通过
+  `ResourceFilterBar` 的 `afterFilters` 插槽放进同一行（模组分栏的「校验」按钮 + 摘要就在这里），
+  不要在筛选栏下面另起一行放按钮；更新检测状态靠 `ml-auto` 贴在行尾。行的结果是 `flex-wrap`，
+  窄窗口下会自然折行。校验的结果明细（加载器、问题列表）仍单独一行，放在筛选栏下方。
+- **资源下载（`catalog.rs`）的客户端不自动跟随重定向**（`Policy::none`），遇到 3xx 走
+  `follow_redirects`：`redirect_location` 只接受标准 HTTPS（无账号、非 443 端口、片段、控制字符），
+  再由 `confirm_redirect` 弹原生对话框问用户；同意的主机记进 `REDIRECT_APPROVED`，本次运行只问一次。
+  对话框需要主进程句柄（`catalog::init`，在 `lib.rs` 的桌面 setup 里登记）；没有句柄时（移动端、测试）
+  按「未确认」处理，即与旧版相同的报错。连续重定向上限 `MAX_REDIRECTS = 5`。
+  两处下载入口都接了：`download_temp`（模组安装）与 `write_export_download`（导出、整合包、资源更新）。
 - **外壳是 `fixed inset-0`，不要改回 `relative h-full`**：外壳的定位基准必须是视口。
   用 `h-full` 时它依赖「祖先高度链」，一旦 `#root` 或其上游多出顶部间距（实测 151 px，
   来源与本机 Chromium 离线渲染不符，只在真实 WebView2 上出现），外壳会整体下移而高度仍按

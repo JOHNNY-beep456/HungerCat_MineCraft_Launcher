@@ -11,7 +11,7 @@ import {
 } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import type { AgreementStatus, Announcement, HomepageUpdate, LauncherSettings, MinecraftAccount, UpdateInfo, VersionDir } from '@shared/types'
-import { customBackgroundCss, defaultSettings, skinTakesOver } from '@shared/settings'
+import { customBackgroundCss, defaultSettings, isFixedDarkSkin, skinTakesOver } from '@shared/settings'
 import { dataUrlToBlobUrl, detectWallpaperTone } from './wallpaper'
 import { runWhenIdle } from './startup'
 import { selectPendingAnnouncements, seenPatch } from './announcement'
@@ -202,6 +202,8 @@ export function AppProvider({ children, scope = 'main' }: { children: ReactNode;
   const sysTheme = useSystemTheme()
   const theme = useMemo<'light' | 'dark'>(() => {
     if (!settings) return 'dark'
+    // 固定深色的皮肤（TUI / 命令行）没有浅色档：明暗设置与壁纸色调都不参与。
+    if (isFixedDarkSkin(settings.experimental)) return 'dark'
     // 实验性：开启且已成功采样到壁纸色调时，明暗以壁纸为准。
     if (settings.autoThemeFromWallpaper && wallpaperTone) return wallpaperTone
     return settings.theme === 'system' ? sysTheme : settings.theme
@@ -251,7 +253,8 @@ export function AppProvider({ children, scope = 'main' }: { children: ReactNode;
   // 注意「实验项 → 皮肤」不是同名映射：默认（off）呈现的是「原毛玻璃」观感，
   // 它对应 CSS 里的 [data-skin='glass']；实验项 mica 才对应基础的 3D 云母（无覆盖规则）。
   // mac = iOS 液态玻璃、material = Material Design 3 风格、github = GitHub（Primer）风格、
-  // win10 = Win10 桌面，均按原值透传到 data-skin。
+  // win10 = Win10 桌面、tui / cli = 终端观感的两套（固定深色，见 @shared/settings 的 FIXED_DARK_SKINS），
+  // 均按原值透传到 data-skin。
   //
   // 「模糊玻璃」不是独立皮肤，而是默认玻璃皮肤的「重特效档」：data-skin 仍是 glass
   // （复用全部玻璃样式），另写 data-frosted='on' 来表示「保留磨砂与光斑」——普通模式
