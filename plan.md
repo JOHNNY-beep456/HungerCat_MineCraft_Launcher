@@ -2772,4 +2772,67 @@ Linux 出 deb / AppImage，macOS 出 dmg，汇总到 Draft Release 后去商店�
 **未验证**：`0.8.6` 的 Windows 安装包真机覆盖安装、MSI / MSIX 安装、macOS dmg 与 Linux deb / AppImage 启动；
 TUI / 命令行主题的实机观感；重定向弹窗真实 302 场景；Android 本轮未出 APK（versionCode 9887 仅登记）。
 
+## 85. 0.8.7 正式版与全平台发版（2026-12-19，UTC+08:00）
+
+**内容**：把 `0.8.7-dev1`（便携版 Java 自动检测修复）、`0.8.7-dev2`（原生拖拽导入修复）、
+`0.8.7-dev3`（TUI 主题合并与纯命令行模式）合并为正式版 `0.8.7`；五处版本号同改，
+`tauri.conf.json` 的 `versionCode` 9890 → **9891**。
+
+**发版形态**：提交并推送 main，打 `v0.8.7` 标签触发 `.github/workflows/build-tauri.yml`；
+纯数字版本号命中「判定版本通道」的 `^\d+\.\d+\.\d+$`，Windows 三架构出 NSIS + MSI + 便携 ZIP + MSIX，
+Linux 出 deb / AppImage，macOS 出 dmg，汇总到 Draft Release 后去商店包、发布为 Latest。
+
+**过程记录**：
+- 提交 `d6466c9 feat: 0.8.7（便携版 Java 检测、拖拽导入、TUI 主题与纯命令行）`（8 文件 / 51 插入），
+  推送 main，打 `v0.8.7` 标签；CI run **50487982957** 触发，约 25 分钟后 9 个 job 全绿
+  （Windows x64 / x86 / arm64、Linux x86_64 / aarch64 / armv7l、macOS、Store 上传包、Draft Release）。
+- 提交前验证：`npm run typecheck` 退出码 0；`test-i18n.mjs` 14/0、`test-custom-rows.mjs` 9/0、
+  `test-mod-compat.mjs` 7/0、`test-msix-store.mjs` 13/0；完整性检查 379 个对象 0 个 Low；
+  `npm run build:tauri:web` 通过。
+- 另有 6 个历史源码断言脚本（`test-tauri-ai-hud` / `test-tauri-android-launcher` /
+  `test-tauri-homepage` / `test-tauri-log-forwarding` / `test-tauri-mobile-debug-host` /
+  `test-tauri-progress`）因夹具缺少 `@shared/backend-text` / `./startup` 依赖或旧 TUI 断言过时失败，
+  与本次 0.8.7 打包改动无关，未在本轮改动。
+- Draft Release 初版直接为 25 个产物（工作流「移除商店提交包」生效，无 `.msixbundle` / `.msixupload`）。
+- 用临时 notes 文件替换 Release 正文后 `gh release edit v0.8.7 --draft=false --latest` 发布；
+  `gh api .../releases/latest` 确认 `tag_name: v0.8.7`、`prerelease: false`、`draft: false`、
+  `published_at: 2026-12-19T13:00:59Z`、25 个产物；临时 notes 文件已删除。
+
+**结果**：
+- Release **v0.8.7** 已发布为 Latest（2026-12-19）。
+- 本次改动与 0.8.7-dev1 ~ dev3 的功能代码全部进入 main（`d6466c9`）。
+- 文档回填提交见 `docs: 回填 0.8.7 发版结果`。
+
+**未验证**：`0.8.7` 的 Windows 安装包真机覆盖安装、MSI / MSIX 安装、macOS dmg 与 Linux deb / AppImage 启动；
+TUI 主题与纯命令行模式在真实桌面输入法下的边界；Android 本轮未出 APK（versionCode 9891 仅登记）。
+
+## 86. 服务端 GitHub 同步版本本地覆盖（2026-12-19，UTC+08:00）
+
+**需求**：从 GitHub Release 同步来的版本要能修改更新日志 / 预发布 / 重要版本，且后续重新同步不能把后台修改冲掉。
+
+**根因**：
+- `hc_github_upsert()` 每次同步都无条件用 Release body 和 prerelease 覆盖已有版本，只有 `important` 碰巧保留；
+  cron 每 15 分钟同步最新 Release 时会把后台编辑冲回 GitHub 原值。
+- 后台编辑弹窗的 `parseTauriArtifacts()` 架构白名单缺 `win32-ia32`，含 x86 产物的同步版本（0.8.7 起）
+  点保存直接报「Tauri 平台与包类型不匹配」，无法保存任何字段。
+
+**改动**：
+- 版本记录新增 `github` 元数据 `{ tag, syncedAt, overrides: { notes, prerelease, important } }`；
+  `hc_version_mark_github_edits()` 只把后台保存时确实变化的字段记为本地覆盖，`hc_github_upsert()` 保留已覆盖字段，
+  未覆盖字段继续跟随 GitHub；旧记录无元数据时按与本次 GitHub 数据的差异判定并记入覆盖，`important` 永不因同步清除。
+- `hc_release_apply_artifact()` 与 `hc_admin_set_update()` 两条后台写入路径都记录覆盖；
+  `server/admin/app.js` 补上 `win32-ia32` 产物白名单，版本列表 / 编辑弹窗显示 GitHub 同步与本地覆盖状态，
+  `app.js?v=20261219`；`docs/server-github-sync.md` 与 `AGENTS.md` §6.9 同步更新（提交 `e6512ea`）。
+
+**验证**：
+- `php -l` 针对 `server/lib/releases.php`、`server/lib/github.php`、`server/api/handlers/releases.php`
+  退出码 0；`node --check server/admin/app.js` 通过；后台 `parseTauriArtifacts()` 用夹具验证接受
+  `win32-ia32` NSIS / 便携并仍拒绝非法类型。
+- 临时 PHP 单元测试 25 通过 / 0 失败：首次同步、未覆盖字段重同步、三字段覆盖后重同步保留、
+  仅改 important 不锁其它字段、旧记录无元数据迁移、`hc_release_apply_artifact` 写入路径；测试文件已删除。
+- 服务端未在真实线上 PHP 环境跑 Webhook / cron 端到端（本地 CLI PHP 8.5 验证纯函数）。
+
+**未验证**：线上后台真实保存 + 再次同步的 HTTP 端到端、真实浏览器里的后台界面样式；
+线上需手动部署 `server/` 文件。
+
 

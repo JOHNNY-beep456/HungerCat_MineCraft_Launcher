@@ -21,7 +21,7 @@
   仍可拖动 / 关闭窗口）；`help` / `/?` 输出命令指南，`gui` 返回 TUI 界面，另有 `page`、`versions`、
   `launch`、`clear`，支持 ↑/↓ 翻历史与 Ctrl+L 清屏。
 - **版本号**：`0.8.7`（纯数字，MSI / MSIX 可用），Android `versionCode` 9891。
-- **产物**：由 CI 全平台构建并汇总到 Release——Windows 三架构 NSIS / MSI / 便携 ZIP / MSIX，
+- **产物**：已由 CI 全平台构建并发布 Release（25 个产物，Latest）——Windows 三架构 NSIS / MSI / 便携 ZIP / MSIX，
   Linux `deb` / `AppImage`（x86_64、aarch64、armv7l deb），macOS `dmg`（Intel / Apple Silicon，未签名）。
 
 ### 上一版：0.8.6

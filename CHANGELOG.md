@@ -22,9 +22,9 @@
 
 ### 打包
 - 版本号 `0.8.7`（纯数字，MSI / MSIX 可用），Android `versionCode` 9891。
-- 全平台由 `build-tauri` 工作流统一构建：Windows x64 / x86 / arm64 的 NSIS、MSI、便携 ZIP、MSIX
+- 全平台由 `build-tauri` 工作流统一构建，CI run `50487982957` 全绿：Windows x64 / x86 / arm64 的 NSIS、MSI、便携 ZIP、MSIX
   （自签名 + `.cer`），Linux `deb` / `AppImage`（x86_64 / aarch64 / armv7l deb），macOS `dmg`
-  （Intel / Apple Silicon，未签名）；打 `v0.8.7` 标签后汇总为 Draft Release。
+  （Intel / Apple Silicon，未签名）；Release **v0.8.7**（25 个产物，非预发布、Latest）已发布（2026-12-19）。
 
 ## 0.8.7-dev3（TUI 主题合并与纯命令行模式，2026-12-19）
 
