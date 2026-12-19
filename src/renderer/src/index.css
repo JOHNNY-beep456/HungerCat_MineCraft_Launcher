@@ -4675,42 +4675,44 @@ textarea.input {
 }
 
 /* ====================================================================
-   TUI（文本界面）风格
+   TUI（命令行）主题
    --------------------------------------------------------------------
-   参考经典 DOS / ncurses 界面（Norton Commander、Turbo Vision、edit）。
-   「字符感」来自三件事，缺一条都会退化成「蓝色圆角改成直角的 GUI」：
+   目标是「看上去就是一个终端窗口」，而不是「黑色配色的启动器」：
 
-     1. 面板的边框**不是连续细线**，而是一段一段拼起来的字符：
-        上 / 下是 `-`，左右是 `|`，四角是 `+`（用分层渐变画，见「字符边框」）。
-     2. 按钮没有底块，文字直接用 `[ ` ` ]` 括起来，像 TUI 里的按钮标签。
-     3. 字体是等宽 + 点阵感的中文字体（新宋体），标题栏是 DOS 风格的灰底菜单条，
-        窗口底部有一条功能键栏（`1启动游戏  2主页 …`，可以点）。
+     · 窗口顶上是终端的标签条（深灰、灰字、直角），没有 logo 卡片感
+     · 正文区是一整块黑，**没有面板底色**：卡片只留一条很暗的分隔线
+       （像 tmux 的分屏线），文字像终端输出一样浮在黑底上
+     · 每个页面的大标题写成一条命令：`$ 标题`
+     · 按钮没有底块，写成 `[ 命令 ]`；主按钮是反白（青底黑字）
+     · 导航项是纯文字，当前项前带一个 `>` 提示符；图标不显示
+     · 窗口最底下固定一行可点击的提示符 `PS C:\Users\名字>`，点击进入纯命令行模式；
+       输入 `help` / `/?` 查看命令指南，`gui` 返回正常界面
+     · 等宽字体，中文用点阵感的新宋体（cmd.exe 的中文就是它）
 
-   配色：黑色画布 + 蓝色面板 + 浅蓝描边；黄色是唯一的高亮色，当前导航项是「黄底黑字」。
    **固定深色**：没有浅色档，令牌不按 [data-theme] 分档。
    ==================================================================== */
 
 [data-skin='tui'] {
   color-scheme: dark;
-  --tui-canvas: #000000;
-  --tui-canvas-subtle: #000000;
-  --tui-panel: #1d4e89;
-  --tui-panel-strong: #2a62ad;
-  --tui-panel-soft: #153d6c;
-  --tui-border: #9fd0ff;
-  --tui-text: #ffffff; /* 对 #1d4e89 为 8.1:1 */
-  --tui-text-secondary: #c2d9f5; /* 6.9:1 */
-  --tui-text-tertiary: #93b8e3; /* 5.3:1 */
-  --tui-accent: #ffd84d;
-  --tui-accent-hover: #ffe382;
-  --tui-on-accent: #000000;
-  --tui-danger: #ff8a80;
-  --tui-success: #7ee787;
-  --tui-chip-bg: #0f2d55;
+  --tui-canvas: #0c0c0c;
+  --tui-canvas-subtle: #0c0c0c;
+  --tui-panel: #0c0c0c;
+  --tui-panel-strong: #0c0c0c;
+  --tui-panel-soft: #0c0c0c;
+  --tui-border: #2a2e33;
+  --tui-text: #cccccc; /* 对 #0c0c0c 为 12.4:1 */
+  --tui-text-secondary: #9da5ad; /* 7.5:1 */
+  --tui-text-tertiary: #767e86; /* 5.1:1 */
+  --tui-accent: #4fd6ff;
+  --tui-accent-hover: #7fe3ff;
+  --tui-on-accent: #0c0c0c;
+  --tui-danger: #ff6b6b;
+  --tui-success: #16c60c;
+  --tui-chip-bg: #1b2126;
   --tui-scrim: rgba(0, 0, 0, 0.7);
-  /* DOS 菜单条：浅灰底 + 黑字 */
-  --tui-menubar: #b8b8b8;
-  --tui-menubar-fg: #000000;
+  /* 终端标签条 */
+  --tui-tabbar: #1f1f1f;
+  --tui-tabbar-fg: #cccccc;
 }
 
 /* 令牌桥接 */
@@ -4734,8 +4736,8 @@ textarea.input {
 
   --fill-primary: var(--tui-accent);
   --fill-primary-hover: var(--tui-accent-hover);
-  --fill-secondary: var(--tui-panel-soft);
-  --fill-secondary-hover: var(--tui-panel-strong);
+  --fill-secondary: var(--tui-panel-strong);
+  --fill-secondary-hover: var(--tui-chip-bg);
   --fill-danger: var(--tui-danger);
   --fill-success: var(--tui-success);
 
@@ -4755,20 +4757,17 @@ textarea.input {
 
   --winbtn-radius: 0;
   --winbtn-border-width: 0;
-  --winbtn-hover-bg: #000000;
+  --winbtn-hover-bg: #2d2d2d;
   --winbtn-hover-fg: #ffffff;
   --status-pill-radius: 0;
-  --status-pill-bg: #000000;
-  --status-pill-fg: var(--tui-menubar);
+  --status-pill-bg: #0c0c0c;
+  --status-pill-fg: var(--tui-text-secondary);
   --status-pill-border-width: 0;
   --dot-radius: 0;
   --dot-glow: none;
   --dot-glow-weak: none;
 }
 
-/* 字体：拉丁走 Cascadia / Consolas，中文落到「新宋体」——它在小字号下按点阵渲染，
-   正是 cmd.exe / DOS 窗口里中文的样子；后面的雅黑只是没有新宋体的平台上的兜底。
-   拉丁与中文逐字形回退是终端本身的渲染方式，属预期观感。 */
 [data-skin='tui'] body,
 [data-skin='tui'] input,
 [data-skin='tui'] button,
@@ -4780,55 +4779,13 @@ textarea.input {
   letter-spacing: 0;
 }
 
-/* ---- 字符边框 ----
-   面板四周是「字符」拼出来的 ASCII 边框。不用 border：border 是一条连续细线，读起来是
-   GUI 的描边；这里用 12 层渐变——四角各一个 5px 十字（`+`），四边各一串 7px 短画、
-   间隔 3px 的虚线（`-` 与 `|`）——一眼就能看出是一段一段的字符。
-   首尾各让出 5px 给角上的 `+`，边线只铺中间部分。 */
+/* ---- 面板：不铺底色，只留一条很暗的分隔线（像 tmux 的分屏线） ---- */
 [data-skin='tui'] :is(.glass, .glass-strong, .glass-soft) {
-  border: 0;
+  background: transparent;
+  background-image: none;
+  border: 1px solid var(--tui-border);
   backdrop-filter: none;
   box-shadow: none;
-  background-image:
-    linear-gradient(var(--tui-border), var(--tui-border)),
-    linear-gradient(var(--tui-border), var(--tui-border)),
-    linear-gradient(var(--tui-border), var(--tui-border)),
-    linear-gradient(var(--tui-border), var(--tui-border)),
-    linear-gradient(var(--tui-border), var(--tui-border)),
-    linear-gradient(var(--tui-border), var(--tui-border)),
-    linear-gradient(var(--tui-border), var(--tui-border)),
-    linear-gradient(var(--tui-border), var(--tui-border)),
-    repeating-linear-gradient(90deg, var(--tui-border) 0 7px, transparent 7px 10px),
-    repeating-linear-gradient(90deg, var(--tui-border) 0 7px, transparent 7px 10px),
-    repeating-linear-gradient(180deg, var(--tui-border) 0 7px, transparent 7px 10px),
-    repeating-linear-gradient(180deg, var(--tui-border) 0 7px, transparent 7px 10px);
-  background-position:
-    0 0,
-    0 0,
-    100% 0,
-    100% 0,
-    0 100%,
-    0 100%,
-    100% 100%,
-    100% 100%,
-    5px 0,
-    5px 100%,
-    0 5px,
-    100% 5px;
-  background-size:
-    5px 1px,
-    1px 5px,
-    5px 1px,
-    1px 5px,
-    5px 1px,
-    1px 5px,
-    5px 1px,
-    1px 5px,
-    calc(100% - 10px) 1px,
-    calc(100% - 10px) 1px,
-    1px calc(100% - 10px),
-    1px calc(100% - 10px);
-  background-repeat: no-repeat;
 }
 [data-skin='tui'] :is(.glass, .glass-strong, .glass-soft)::before,
 [data-skin='tui'] :is(.glass, .glass-strong, .glass-soft)::after,
@@ -4836,15 +4793,14 @@ textarea.input {
 [data-skin='tui'] .blob {
   display: none;
 }
-/* 全直角：对整棵子树统一归零（理由同「我的世界」段，用皮肤限定代替组件枚举） */
 [data-skin='tui'] #root * {
   border-radius: 0 !important;
 }
 
 /* ---- 控件 ----
-   TUI 的输入框是面板上「挖出来的一块深色底」，没有描边；聚焦时整块换成黄底黑字（反白）。 */
+   输入框像 shell 的一行：没有框，只有一条底线。 */
 [data-skin='tui'] :is(.mica, .mica-well, .chip, .select-seamless) {
-  background: var(--tui-panel-soft);
+  background: transparent;
   background-image: none;
   border: 0;
   backdrop-filter: none;
@@ -4852,19 +4808,18 @@ textarea.input {
 }
 [data-skin='tui'] .input {
   border: 0;
-  background: var(--tui-canvas);
+  border-bottom: 1px solid var(--tui-border);
+  background: transparent;
   box-shadow: none;
   backdrop-filter: none;
-  caret-color: var(--tui-accent);
+  caret-color: var(--tui-text);
 }
 [data-skin='tui'] .input:focus {
-  background: var(--tui-accent);
-  color: var(--tui-on-accent);
+  border-color: var(--tui-accent);
   box-shadow: none;
-  caret-color: var(--tui-on-accent);
 }
 
-/* ---- 按钮：没有底块，文字用 `[ ` ` ]` 括起来 ----
+/* ---- 按钮：写成 `[ 命令 ]` ----
    伪元素是 flex 子项，会吃到 .btn 的 gap；用负外边距把括号拉回贴着图标 / 文字。 */
 [data-skin='tui'] .btn {
   border: 0;
@@ -4873,11 +4828,6 @@ textarea.input {
   font-weight: 400;
   box-shadow: none;
   transition: none;
-}
-[data-skin='tui'] .btn::before,
-[data-skin='tui'] .btn::after {
-  color: var(--tui-accent);
-  font-weight: 700;
 }
 [data-skin='tui'] .btn::before {
   content: '[ ';
@@ -4888,108 +4838,199 @@ textarea.input {
   margin-left: -8px;
 }
 [data-skin='tui'] .btn:hover:not(:disabled) {
-  background: var(--tui-panel-strong);
+  background: var(--tui-text);
+  color: var(--tui-on-accent);
   box-shadow: none;
   filter: none;
 }
 [data-skin='tui'] .btn:active {
   transform: none;
 }
-/* 主按钮是反白块：黄底黑字，连括号一起黑 */
+/* 主按钮是反白块：青底黑字 */
 [data-skin='tui'] .btn-primary {
   background: var(--tui-accent);
   color: var(--tui-on-accent);
   font-weight: 700;
 }
-[data-skin='tui'] .btn-primary::before,
-[data-skin='tui'] .btn-primary::after {
-  color: var(--tui-on-accent);
-}
 [data-skin='tui'] .btn-primary:hover:not(:disabled) {
   background: var(--tui-accent-hover);
+  color: var(--tui-on-accent);
 }
 [data-skin='tui'] .btn-danger {
   color: var(--tui-danger);
 }
-[data-skin='tui'] .btn-danger::before,
-[data-skin='tui'] .btn-danger::after {
-  color: var(--tui-danger);
-}
 [data-skin='tui'] .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
 }
-/* 焦点 = 整块反白（TUI 里按 Tab 走到的控件就是这样） */
+/* 焦点 = 整块反白 */
 [data-skin='tui'] :is(button, input, [role='slider']):focus-visible {
   outline: 1px solid var(--tui-accent);
   outline-offset: 0;
 }
 
-/* ---- 导航：纯文字菜单项，图标不显示；当前项是黄色反白条 ---- */
-[data-skin='tui'] .app-sidebar nav button,
-[data-skin='tui'] .app-topnav nav button {
-  gap: 0;
-  color: var(--tui-text) !important;
+/* ---- 导航：纯文字，图标不显示；当前项前带 `>` 提示符、字为青色 ---- */
+[data-skin='tui'] :is(.app-sidebar, .app-topnav) nav button {
+  gap: 4px;
+  color: var(--tui-text-secondary) !important;
   font-weight: 400;
 }
 [data-skin='tui'] :is(.app-sidebar, .app-topnav) nav button svg {
   display: none;
 }
+[data-skin='tui'] :is(.app-sidebar, .app-topnav) nav button::before {
+  content: '>';
+  width: 2ch;
+  text-align: center;
+  color: transparent;
+}
 [data-skin='tui'] :is(.app-sidebar, .app-topnav) nav button[aria-current='page'] {
-  background: var(--tui-accent);
-  color: var(--tui-on-accent) !important;
+  background: var(--tui-chip-bg);
+  color: var(--tui-accent) !important;
   font-weight: 700;
+}
+[data-skin='tui'] :is(.app-sidebar, .app-topnav) nav button[aria-current='page']::before {
+  color: var(--tui-accent);
 }
 [data-skin='tui'] :is(.app-sidebar, .app-topnav) nav button[aria-current='page'] > .mica {
   background: transparent;
 }
-/* 导航上的数量角标：主色是黄色，白字压上去读不出来，换成黑字 */
+/* 导航上的数量角标：主色是青色，白字压上去读不出来，换成黑字 */
 [data-skin='tui'] .app-sidebar nav button span.text-white,
 [data-skin='tui'] .app-topnav nav button span.text-white {
   color: var(--tui-on-accent) !important;
 }
 
-/* ---- 标题栏 = DOS 菜单条（灰底黑字） ---- */
+/* ---- 标题栏 = 终端标签条（深灰、灰字、直角） ---- */
 [data-skin='tui'] .titlebar-drag {
-  background: var(--tui-menubar);
-  color: var(--tui-menubar-fg);
+  background: var(--tui-tabbar);
+  color: var(--tui-tabbar-fg);
   box-shadow: none;
 }
 [data-skin='tui'] .titlebar-drag .winbtn {
-  color: var(--tui-menubar-fg);
+  color: var(--tui-text-secondary);
   transition: none;
 }
-[data-skin='tui'] .winbtn--danger:hover {
-  background: #b02e26;
-  color: #ffffff;
+[data-skin='tui'] .titlebar-drag img {
+  display: none;
 }
 [data-skin='tui'] .status-pill {
   box-shadow: none;
 }
 
-/* ---- 功能键栏（TerminalDock 渲染）：蓝底 + 黄字，序号黑底黄字 ---- */
-[data-skin='tui'] .terminal-dock {
-  background: var(--tui-panel);
-  border-top: 1px solid var(--tui-border);
-  color: var(--tui-accent);
-}
-[data-skin='tui'] .terminal-dock button {
-  background: transparent;
-  color: var(--tui-accent);
+/* ---- 大标题写成一条命令：`$ 标题` ---- */
+[data-skin='tui'] .display {
+  font-size: 22px;
   font-weight: 700;
+  letter-spacing: 0;
+  text-shadow: none;
 }
-[data-skin='tui'] .terminal-dock button:hover,
-[data-skin='tui'] .terminal-dock button[aria-current='page'] {
-  background: var(--tui-accent);
-  color: var(--tui-on-accent);
-}
-[data-skin='tui'] .terminal-dock button:hover b,
-[data-skin='tui'] .terminal-dock button[aria-current='page'] b {
-  background: var(--tui-on-accent);
+[data-skin='tui'] .display::before {
+  content: '$ ';
   color: var(--tui-accent);
+  font-weight: 400;
 }
 
+/* ---- 提示符行（TerminalDock 渲染；本身是按钮，点击进入纯命令行模式） ---- */
+[data-skin='tui'] .terminal-dock {
+  background: var(--tui-canvas);
+  border-top: 1px solid var(--tui-border);
+  color: var(--tui-text);
+}
+[data-skin='tui'] button.terminal-dock {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--tui-border);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition: none;
+}
+[data-skin='tui'] button.terminal-dock:hover,
+[data-skin='tui'] button.terminal-dock:focus-visible {
+  background: var(--tui-chip-bg);
+}
+[data-skin='tui'] .terminal-dock .tui-prompt-path {
+  color: var(--tui-accent);
+}
+/* 方块光标：终端在等输入。开启「减少动态效果」时静止不闪。 */
+[data-skin='tui'] .terminal-dock .tui-cursor {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.15em;
+  margin-left: 0.35em;
+  vertical-align: -0.2em;
+  background: var(--tui-text);
+  animation: tui-blink 1.1s steps(1) infinite;
+}
+[data-reduced-motion='true'][data-skin='tui'] .terminal-dock .tui-cursor {
+  animation: none;
+}
+@keyframes tui-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---- 纯命令行模式（CommandConsole）：点提示符进入，覆盖标题栏以下的内容区 ---- */
+[data-skin='tui'] .tui-console {
+  background: var(--tui-canvas);
+  color: var(--tui-text);
+  font-size: 13px;
+  line-height: 1.65;
+  cursor: text;
+}
+[data-skin='tui'] .tui-console-hint {
+  color: var(--tui-text-tertiary);
+}
+[data-skin='tui'] .tui-console-error {
+  color: var(--tui-danger);
+}
+[data-skin='tui'] .tui-console-echo-prompt,
+[data-skin='tui'] .tui-console-prompt {
+  color: var(--tui-accent);
+}
+[data-skin='tui'] .tui-console-inputrow {
+  height: 40px;
+  border-top: 1px solid var(--tui-border);
+  background: var(--tui-canvas);
+}
+[data-skin='tui'] .tui-console-prompt {
+  white-space: nowrap;
+}
+[data-skin='tui'] .tui-console-input {
+  flex: 1;
+  min-width: 0;
+  margin-left: 0.5ch;
+  padding: 0;
+  border: 0 !important;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--tui-text);
+  caret-color: var(--tui-accent);
+  font: inherit;
+  line-height: inherit;
+}
+
+[data-skin='tui'] .title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-shadow: none;
+}
+[data-skin='tui'] .headline {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-shadow: none;
+}
 [data-skin='tui'] ::-webkit-scrollbar-thumb {
-  background: var(--tui-panel-strong);
+  background: var(--tui-border);
   border: 0;
   border-radius: 0;
   background-clip: border-box;
@@ -5005,357 +5046,11 @@ textarea.input {
   color: var(--tui-on-accent);
 }
 
-/* ---- 排版：等宽字更宽，大标题降一档；字距归零，不加投影 ---- */
-[data-skin='tui'] .display {
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-shadow: none;
-}
-[data-skin='tui'] .title {
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-shadow: none;
-}
-[data-skin='tui'] .headline {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-shadow: none;
-}
-
-/* ---- 背景：纯黑画布 ---- */
+/* ---- 背景：整窗一块黑 ---- */
 :root[data-skin='tui'] .app-background,
 :root[data-skin='tui'][data-theme][data-wallpaper='on'] .app-background {
   background: var(--tui-canvas);
 }
 :root[data-skin='tui'][data-theme][data-wallpaper='on'] .app-background::before {
-  display: none;
-}
-
-/* ====================================================================
-   命令行风格
-   --------------------------------------------------------------------
-   目标是「看上去就是一个终端窗口」，而不是「黑色配色的启动器」：
-
-     · 窗口顶上是终端的标签条（深灰、灰字、直角），没有 logo 卡片感
-     · 正文区是一整块黑，**没有面板底色**：卡片只留一条很暗的分隔线
-       （像 tmux 的分屏线），文字像终端输出一样浮在黑底上
-     · 每个页面的大标题写成一条命令：`$ 标题`
-     · 按钮没有底块，写成 `[ 命令 ]`；主按钮是反白（青底黑字）
-     · 导航项是纯文字，当前项前带一个 `>` 提示符；图标不显示
-     · 窗口最底下固定一行提示符 `PS C:\Users\名字>`，后面跟一个闪烁的方块光标
-     · 等宽字体，中文用点阵感的新宋体（cmd.exe 的中文就是它）
-
-   **固定深色**：没有浅色档，令牌不按 [data-theme] 分档。
-   ==================================================================== */
-
-[data-skin='cli'] {
-  color-scheme: dark;
-  --cli-canvas: #0c0c0c;
-  --cli-canvas-subtle: #0c0c0c;
-  --cli-panel: #0c0c0c;
-  --cli-panel-strong: #0c0c0c;
-  --cli-panel-soft: #0c0c0c;
-  --cli-border: #2a2e33;
-  --cli-text: #cccccc; /* 对 #0c0c0c 为 12.4:1 */
-  --cli-text-secondary: #9da5ad; /* 7.5:1 */
-  --cli-text-tertiary: #767e86; /* 5.1:1 */
-  --cli-accent: #4fd6ff;
-  --cli-accent-hover: #7fe3ff;
-  --cli-on-accent: #0c0c0c;
-  --cli-danger: #ff6b6b;
-  --cli-success: #16c60c;
-  --cli-chip-bg: #1b2126;
-  --cli-scrim: rgba(0, 0, 0, 0.7);
-  /* 终端标签条 */
-  --cli-tabbar: #1f1f1f;
-  --cli-tabbar-fg: #cccccc;
-}
-
-/* 令牌桥接 */
-[data-skin='cli'] {
-  --text-primary: var(--cli-text);
-  --text-secondary: var(--cli-text-secondary);
-  --text-tertiary: var(--cli-text-tertiary);
-
-  --glass-bg: var(--cli-panel);
-  --glass-bg-strong: var(--cli-panel-strong);
-  --glass-bg-soft: var(--cli-panel-soft);
-  --glass-border: var(--cli-border);
-  --glass-highlight: transparent;
-  --glass-shadow: none;
-  --surface-shade: none;
-  --surface-shade-inset: none;
-  --control-raised-blur: none;
-  --control-well-blur: none;
-  --glass-shadow-control: none;
-  --glass-shadow-well: none;
-
-  --fill-primary: var(--cli-accent);
-  --fill-primary-hover: var(--cli-accent-hover);
-  --fill-secondary: var(--cli-panel-strong);
-  --fill-secondary-hover: var(--cli-chip-bg);
-  --fill-danger: var(--cli-danger);
-  --fill-success: var(--cli-success);
-
-  --chip-bg: var(--cli-chip-bg);
-  --divider: var(--cli-border);
-  --scrim: var(--cli-scrim);
-  --surface-flat: var(--cli-panel);
-  --bg-flat: var(--cli-canvas);
-  --wallpaper-scrim: none;
-
-  --radius-control: 0;
-  --radius-card: 0;
-  --radius-full: 0;
-  --surface-material: solid;
-  --surface-blur: none;
-  --surface-border-width: 1px;
-
-  --winbtn-radius: 0;
-  --winbtn-border-width: 0;
-  --winbtn-hover-bg: #2d2d2d;
-  --winbtn-hover-fg: #ffffff;
-  --status-pill-radius: 0;
-  --status-pill-bg: #0c0c0c;
-  --status-pill-fg: var(--cli-text-secondary);
-  --status-pill-border-width: 0;
-  --dot-radius: 0;
-  --dot-glow: none;
-  --dot-glow-weak: none;
-}
-
-[data-skin='cli'] body,
-[data-skin='cli'] input,
-[data-skin='cli'] button,
-[data-skin='cli'] select,
-[data-skin='cli'] textarea,
-[data-skin='cli'] .titlebar-drag {
-  font-family: 'Cascadia Mono', 'Cascadia Code', Consolas, 'NSimSun', 'SimSun', 'Microsoft YaHei UI',
-    'Microsoft YaHei', monospace;
-  letter-spacing: 0;
-}
-
-/* ---- 面板：不铺底色，只留一条很暗的分隔线（像 tmux 的分屏线） ---- */
-[data-skin='cli'] :is(.glass, .glass-strong, .glass-soft) {
-  background: transparent;
-  background-image: none;
-  border: 1px solid var(--cli-border);
-  backdrop-filter: none;
-  box-shadow: none;
-}
-[data-skin='cli'] :is(.glass, .glass-strong, .glass-soft)::before,
-[data-skin='cli'] :is(.glass, .glass-strong, .glass-soft)::after,
-[data-skin='cli'] .cursor-glow,
-[data-skin='cli'] .blob {
-  display: none;
-}
-[data-skin='cli'] #root * {
-  border-radius: 0 !important;
-}
-
-/* ---- 控件 ----
-   输入框像 shell 的一行：没有框，只有一条底线。 */
-[data-skin='cli'] :is(.mica, .mica-well, .chip, .select-seamless) {
-  background: transparent;
-  background-image: none;
-  border: 0;
-  backdrop-filter: none;
-  box-shadow: none;
-}
-[data-skin='cli'] .input {
-  border: 0;
-  border-bottom: 1px solid var(--cli-border);
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  caret-color: var(--cli-text);
-}
-[data-skin='cli'] .input:focus {
-  border-color: var(--cli-accent);
-  box-shadow: none;
-}
-
-/* ---- 按钮：写成 `[ 命令 ]` ----
-   伪元素是 flex 子项，会吃到 .btn 的 gap；用负外边距把括号拉回贴着图标 / 文字。 */
-[data-skin='cli'] .btn {
-  border: 0;
-  background: transparent;
-  color: var(--cli-text);
-  font-weight: 400;
-  box-shadow: none;
-  transition: none;
-}
-[data-skin='cli'] .btn::before {
-  content: '[ ';
-  margin-right: -8px;
-}
-[data-skin='cli'] .btn::after {
-  content: ' ]';
-  margin-left: -8px;
-}
-[data-skin='cli'] .btn:hover:not(:disabled) {
-  background: var(--cli-text);
-  color: var(--cli-on-accent);
-  box-shadow: none;
-  filter: none;
-}
-[data-skin='cli'] .btn:active {
-  transform: none;
-}
-/* 主按钮是反白块：青底黑字 */
-[data-skin='cli'] .btn-primary {
-  background: var(--cli-accent);
-  color: var(--cli-on-accent);
-  font-weight: 700;
-}
-[data-skin='cli'] .btn-primary:hover:not(:disabled) {
-  background: var(--cli-accent-hover);
-  color: var(--cli-on-accent);
-}
-[data-skin='cli'] .btn-danger {
-  color: var(--cli-danger);
-}
-[data-skin='cli'] .btn:disabled {
-  opacity: 0.45;
-}
-/* 焦点 = 整块反白 */
-[data-skin='cli'] :is(button, input, [role='slider']):focus-visible {
-  outline: 1px solid var(--cli-accent);
-  outline-offset: 0;
-}
-
-/* ---- 导航：纯文字，图标不显示；当前项前带 `>` 提示符、字为青色 ---- */
-[data-skin='cli'] :is(.app-sidebar, .app-topnav) nav button {
-  gap: 4px;
-  color: var(--cli-text-secondary) !important;
-  font-weight: 400;
-}
-[data-skin='cli'] :is(.app-sidebar, .app-topnav) nav button svg {
-  display: none;
-}
-[data-skin='cli'] :is(.app-sidebar, .app-topnav) nav button::before {
-  content: '>';
-  width: 2ch;
-  text-align: center;
-  color: transparent;
-}
-[data-skin='cli'] :is(.app-sidebar, .app-topnav) nav button[aria-current='page'] {
-  background: var(--cli-chip-bg);
-  color: var(--cli-accent) !important;
-  font-weight: 700;
-}
-[data-skin='cli'] :is(.app-sidebar, .app-topnav) nav button[aria-current='page']::before {
-  color: var(--cli-accent);
-}
-[data-skin='cli'] :is(.app-sidebar, .app-topnav) nav button[aria-current='page'] > .mica {
-  background: transparent;
-}
-/* 导航上的数量角标：主色是青色，白字压上去读不出来，换成黑字 */
-[data-skin='cli'] .app-sidebar nav button span.text-white,
-[data-skin='cli'] .app-topnav nav button span.text-white {
-  color: var(--cli-on-accent) !important;
-}
-
-/* ---- 标题栏 = 终端标签条（深灰、灰字、直角） ---- */
-[data-skin='cli'] .titlebar-drag {
-  background: var(--cli-tabbar);
-  color: var(--cli-tabbar-fg);
-  box-shadow: none;
-}
-[data-skin='cli'] .titlebar-drag .winbtn {
-  color: var(--cli-text-secondary);
-  transition: none;
-}
-[data-skin='cli'] .titlebar-drag img {
-  display: none;
-}
-[data-skin='cli'] .status-pill {
-  box-shadow: none;
-}
-
-/* ---- 大标题写成一条命令：`$ 标题` ---- */
-[data-skin='cli'] .display {
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-shadow: none;
-}
-[data-skin='cli'] .display::before {
-  content: '$ ';
-  color: var(--cli-accent);
-  font-weight: 400;
-}
-
-/* ---- 提示符行（TerminalDock 渲染） ---- */
-[data-skin='cli'] .terminal-dock {
-  background: var(--cli-canvas);
-  border-top: 1px solid var(--cli-border);
-  color: var(--cli-text);
-}
-[data-skin='cli'] .terminal-dock .cli-prompt-path {
-  color: var(--cli-accent);
-}
-/* 方块光标：终端在等输入。开启「减少动态效果」时静止不闪。 */
-[data-skin='cli'] .terminal-dock .cli-cursor {
-  display: inline-block;
-  width: 0.6em;
-  height: 1.15em;
-  margin-left: 0.35em;
-  vertical-align: -0.2em;
-  background: var(--cli-text);
-  animation: cli-blink 1.1s steps(1) infinite;
-}
-[data-reduced-motion='true'][data-skin='cli'] .terminal-dock .cli-cursor {
-  animation: none;
-}
-@keyframes cli-blink {
-  0%,
-  49% {
-    opacity: 1;
-  }
-  50%,
-  100% {
-    opacity: 0;
-  }
-}
-
-[data-skin='cli'] .title {
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-shadow: none;
-}
-[data-skin='cli'] .headline {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-shadow: none;
-}
-[data-skin='cli'] ::-webkit-scrollbar-thumb {
-  background: var(--cli-border);
-  border: 0;
-  border-radius: 0;
-  background-clip: border-box;
-}
-[data-skin='cli'] ::-webkit-scrollbar-thumb:hover {
-  background: var(--cli-accent);
-}
-[data-skin='cli'] ::-webkit-scrollbar-track {
-  background: var(--cli-canvas-subtle);
-}
-[data-skin='cli'] ::selection {
-  background: var(--cli-accent);
-  color: var(--cli-on-accent);
-}
-
-/* ---- 背景：整窗一块黑 ---- */
-:root[data-skin='cli'] .app-background,
-:root[data-skin='cli'][data-theme][data-wallpaper='on'] .app-background {
-  background: var(--cli-canvas);
-}
-:root[data-skin='cli'][data-theme][data-wallpaper='on'] .app-background::before {
   display: none;
 }

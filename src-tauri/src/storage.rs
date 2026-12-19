@@ -931,7 +931,7 @@ fn validate_setting(key: &str, value: &Value) -> Result<()> {
     let enumeration: Option<&[&str]> = match key {
         "theme" | "multiplayerTheme" => Some(&["light", "dark", "system"]),
         "mode" => Some(&["normal", "local", "minimal"]),
-        "experimental" => Some(&["off", "mica", "mac", "frosted", "material", "github", "winui2", "winui3", "minecraft", "pcl2", "tui", "cli", "win10"]),
+        "experimental" => Some(&["off", "mica", "mac", "frosted", "material", "github", "winui2", "winui3", "minecraft", "pcl2", "tui", "win10"]),
         "materialStyle" => Some(&["baseline", "you", "expressive"]),
         "githubStyle" => Some(&["system", "light", "dark", "dimmed", "light-hc", "dark-hc"]),
         "navPosition" => Some(&["top", "bottom", "left", "right"]),
@@ -1204,8 +1204,14 @@ fn decode_state(value: Value, context: &Context) -> Result<Data> {
     if value["schema"] != 1 { return Err("不支持的存储快照版本".into()); }
     let references = parse_references(value.get("secrets").ok_or("缺少秘密引用")?)?;
     let saved = value["settings"].as_object().ok_or("设置快照无效")?;
+    // 旧皮肤名迁移：原「命令行」主题已改名并合并为唯一的 TUI（命令行）主题；
+    // 旧快照里的 `cli` 一律读成 `tui`，不再接受新写入的 `cli`。
+    let mut saved = saved.clone();
+    if saved.get("experimental").and_then(Value::as_str) == Some("cli") {
+        saved.insert("experimental".into(), json!("tui"));
+    }
     let mut settings = defaults(context);
-    apply_settings(&mut settings, saved, context)?;
+    apply_settings(&mut settings, &saved, context)?;
     for key in SECRET_SETTINGS {
         if saved.get(*key).and_then(Value::as_str).unwrap_or("") != "" { return Err("拒绝读取含明文秘密的设置快照".into()); }
     }
@@ -1621,6 +1627,20 @@ mod tests {
             assert_eq!(fixture.bytes(), before);
             assert_eq!(call(&storage, "settings:get", &[])["theme"], "dark");
         }
+    }
+
+    #[test]
+    fn legacy_cli_skin_loads_as_tui_and_is_no_longer_writable() {
+        let fixture = Fixture::new();
+        let storage = fixture.storage(false);
+        assert_eq!(call(&storage, "settings:set", &[json!({"experimental":"tui"})])["experimental"], "tui");
+        let mut disk: Value = serde_json::from_slice(&fixture.bytes()).unwrap();
+        disk["settings"]["experimental"] = json!("cli");
+        let decoded = decode_state(disk, &fixture.context(false)).unwrap();
+        assert_eq!(decoded.settings["experimental"], json!("tui"));
+        assert!(storage.call("settings:set", &[json!({"experimental":"cli"})]).is_err());
+        assert_eq!(call(&storage, "settings:get", &[])["experimental"], "tui");
+        assert!(storage.call("settings:set", &[json!({"experimental":"nope"})]).is_err());
     }
 
     #[test]

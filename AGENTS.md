@@ -473,17 +473,19 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
 4. `src/renderer/src/pages/settings/rows.tsx` 的 `SkinThemeRow` 下拉选项；
 5. 三语 `core.json` 的 `settings.row.<id>`；
 6. `src/renderer/src/index.css` 里以 `[data-skin='<id>']` 为作用域的一整段（模板见 `minecraft` / `pcl2` /
-   `tui` / `cli` 段）。
+   `tui` 段）。
 
-没有浅色档的皮肤（终端观感的 `tui` / `cli`）另外登记在 `@shared/settings` 的 `FIXED_DARK_SKINS`：
+没有浅色档的皮肤（终端观感的 `tui`）另外登记在 `@shared/settings` 的 `FIXED_DARK_SKINS`：
 `store.tsx` 的 `theme` 判定据此直接走深色，CSS 里就不必逐条对抗浅色规则。
 
-终端类皮肤的「字符感 / 终端感」不要靠 border 实现：`border` 画出来的是连续细线，读起来仍是 GUI。
-`tui` 段用 12 层 `background-image` 渐变拼出一段段 `-`、`|` 与四角 `+`，按钮文字用 `.btn::before/::after`
-包上 `[ ` ` ]`（伪元素是 flex 子项，要用负外边距抵消 `.btn` 的 `gap`）；窗口底部那一行由
-`components/TerminalDock.tsx` 渲染（TUI 功能键栏 / 命令行提示符），在 `App.tsx` 外壳的纵向 flex 容器里
-作为最后一项，仅桌面且非极简时渲染。TUI 风格下常规导航（侧栏 / 顶栏）不再渲染，导航只由功能键栏承担
-（`App.tsx` 的 `tuiDock`）。中文字体在这两套皮肤里落到 `NSimSun`（小字号点阵渲染）。
+`tui` 是**命令行（终端）主题**（旧的两套终端皮肤已合并：原「命令行」改名 TUI，原蓝底字符框 TUI 已删除；
+旧快照里的 `experimental: 'cli'` 在 `storage.rs` 的 `decode_state` 里迁移为 `tui`，新写入的 `cli` 被拒绝）。
+按钮文字用 `.btn::before/::after` 包上 `[ ` ` ]`（伪元素是 flex 子项，要用负外边距抵消 `.btn` 的 `gap`）；
+窗口底部那条可点击的 `PS C:\Users\名字>` 提示符由 `components/TerminalDock.tsx` 渲染（在 `App.tsx` 外壳的
+纵向 flex 容器里作为最后一项，仅桌面且非极简时渲染），点击进入 `components/CommandConsole.tsx` 覆盖内容区
+（`fixed top-12 bottom-0`，保留顶部标签栏以便拖动 / 关闭窗口）：`help` / `/?` 打印命令指南，`gui` 退出回正常的
+TUI 界面，另有 `page` / `versions` / `launch` / `clear`。命令行下的启动复用 `useRuntimeActions().launch`，
+与页面上的「启动」按钮同一条链路。中文落到 `NSimSun`（小字号点阵渲染）。
 
 ### 4.5 资源更新是「按类型分栏 + 串行应用」
 
