@@ -899,6 +899,12 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
      GitHub 资产 `digest`，**缺 digest 直接跳过并告警**，不要在服务端下载补算。
    - 正式版（非 pre-release）才设 `latestVersion`，且必须 `version_compare(..., '>')`；
      pre-release 只登记；`important` 保留后台手工值。
+   - **同步版本必须可手工修改更新日志 / 预发布 / 重要版本**：同步记录带 `github` 元数据
+     （tag / syncedAt / overrides）。`hc_github_upsert()` 合并已有版本时保留
+     `overrides.notes / prerelease / important` 覆盖的本地值；后台保存（`hc_admin_set_update`、
+     `hc_release_apply_artifact`）通过 `hc_version_mark_github_edits()` 只把真正变化的字段记为覆盖。
+     升级前没有 `github` 元数据的记录，首次重同步时与 GitHub 数据不同的字段按本地修改保留并记为覆盖。
+     不要改回「每次同步无条件用 GitHub notes / prerelease 覆盖」。
    - 产物识别新增两条硬规则：`win32-ia32` 必须在 `hc_tauri_target_kinds()` 里（客户端 32 位
      请求它）；`*_portable.zip` 没有平台字样时归 Windows（`hc_artifact_platform`）。
      自动同步还要求文件名带架构标识，避免无名 exe 覆盖正式包。

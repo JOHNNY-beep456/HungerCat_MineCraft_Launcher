@@ -103,6 +103,13 @@ crontab 示例：
 - pre-release 只登记产物与更新日志，不设最新；`important` 保留后台手工设置，不会被自动置位。
 - 旧版本重新同步不会把 `latestVersion` 回退。
 - 更新日志直接使用 Release body（Markdown），启动器与官网都按 Markdown 渲染。
+- **本地覆盖**：同步写入的版本带 `github` 元数据
+  `{ tag, syncedAt, overrides: { notes, prerelease, important } }`。后台
+  「发布 / 更新版本」修改更新日志、预发布、重要版本时，只有值确实发生变化的字段会被记为本地覆盖
+  （`overrides.* = true`）；之后再次同步保留这些本地值，不再用 GitHub Release 的 body / prerelease 覆盖。
+  未修改的字段仍跟随 GitHub（重复同步会刷新 Release body 与预发布标记）。
+- **旧记录兼容**：升级前已同步过、还没有 `github` 元数据的版本，首次再次同步时会把与本次 GitHub
+  数据不同的现有字段视为本地修改保留并记入覆盖；`important` 无论何时都不会被同步清除。
 
 ## 6. 验证
 
