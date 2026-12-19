@@ -6,7 +6,25 @@
 
 ---
 
-## 当前版本：0.8.6
+## 当前版本：0.8.7
+
+正式版。整合 `0.8.7-dev1` 的便携版 Java 自动检测修复、`0.8.7-dev2` 的拖拽导入修复与 `0.8.7-dev3` 的 TUI 主题合并 / 纯命令行模式。
+
+- **便携版自动检测不到 HCMCL 自动安装的 Java**：`java:install` 改为以数据根为基准（便携版落在
+  `exe/HCMCL/java/<主版本>/<短名>/…`），去掉重复的 `java/` 嵌套并缩短目录名；Windows 上超长可执行路径
+  改用 8.3 短路径拉起 Java。旧的 `java/java/` 布局无需重装即可被检测。
+- **从资源管理器拖文件到窗口没有反应**：模组 / 资源包 / 光影 / 整合包投放区改接 Tauri 原生拖放事件并按指针
+  位置路由；Rust 侧把真实拖放落下的文件登记进与文件选择器同一份一次性授权表。
+- **TUI 主题**：删除旧蓝底字符框 TUI 风格，原「命令行风格」改名并成为唯一的「TUI 主题」（固定深色）；
+  旧配置里的 `cli` 读取时自动迁移为 `tui`。
+- **纯命令行模式**：TUI 主题下点击窗口底部提示符 `PS C:\Users\名字>` 进入全屏命令行（保留顶部标签栏，
+  仍可拖动 / 关闭窗口）；`help` / `/?` 输出命令指南，`gui` 返回 TUI 界面，另有 `page`、`versions`、
+  `launch`、`clear`，支持 ↑/↓ 翻历史与 Ctrl+L 清屏。
+- **版本号**：`0.8.7`（纯数字，MSI / MSIX 可用），Android `versionCode` 9891。
+- **产物**：由 CI 全平台构建并汇总到 Release——Windows 三架构 NSIS / MSI / 便携 ZIP / MSIX，
+  Linux `deb` / `AppImage`（x86_64、aarch64、armv7l deb），macOS `dmg`（Intel / Apple Silicon，未签名）。
+
+### 上一版：0.8.6
 
 正式版。整合 `0.8.6-dev1` 的两套终端观感主题、`0.8.6-dev2` 的 TUI 导航调整与 `0.8.6-dev3` 的下载重定向询问。
 
@@ -297,7 +315,7 @@ Electron 版已归档到 `HCMCL_old/`（仅本地保留、不入库），不再�
 | 模块 | 说明 |
 | --- | --- |
 | 🪟 多平台 | Tauri v2 + Rust 内核，输出 Windows `NSIS`/`MSI`、Linux `deb`/`AppImage`、macOS `dmg` |
-| 🎨 Apple Design | 液态玻璃材质、圆角、弹簧动画、动态渐变壁纸、浅色/深色/跟随系统主题；另有 Material Design 3、GitHub、WinUI、我的世界、PCL2、TUI、命令行等风格 |
+| 🎨 Apple Design | 液态玻璃材质、圆角、弹簧动画、动态渐变壁纸、浅色/深色/跟随系统主题；另有 Material Design 3、GitHub、WinUI、我的世界、PCL2、TUI 等风格 |
 | 🔐 微软登录 | **设备代码流**，使用公共 client_id |
 | 🌐 第三方登录 | Yggdrasil 外置登录（LittleSkin 等），支持自定义认证服务器地址 |
 | 👤 账号管理 | 多账号、皮肤/披风展示、令牌自动刷新、账号切换；第三方账号头像经 LittleSkin 官方头像接口正确显示 |

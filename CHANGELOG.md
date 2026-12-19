@@ -3,6 +3,29 @@
 本项目自 0.8.0 起主产品迁移为 **Tauri v2 + React + Rust**，Electron 版归档到 `HCMCL_old/`（仅本地保留，不入库）。
 下面按版本倒序记录面向用户的变更；内部实现细节与验证边界见 `plan.md`。
 
+## 0.8.7（便携版 Java 检测、拖拽导入、TUI 主题与纯命令行，2026-12-19）
+
+正式版。整合 `0.8.7-dev1` 的便携版 Java 自动检测修复、`0.8.7-dev2` 的拖拽导入修复与 `0.8.7-dev3` 的 TUI 主题合并 / 纯命令行模式。
+
+### 修复
+- **便携版自动检测不到 HCMCL 自动安装的 Java**：`java:install` 改为以数据根为基准（便携版落在
+  `exe/HCMCL/java/<主版本>/<短名>/…`），去掉重复的 `java/` 嵌套并缩短目录名；Windows 上超长可执行路径
+  改用 8.3 短路径拉起 Java。旧 `java/java/` 布局无需重装即可被检测。
+- **从资源管理器拖文件到窗口没有反应**：模组 / 资源包 / 光影 / 整合包投放区改接原生拖放事件并按指针位置
+  路由；Rust 侧把真实拖放落下的文件登记进与文件选择器同一份一次性授权表。
+
+### 变更
+- **TUI 主题**：删除旧蓝底字符框 TUI 风格，原「命令行风格」改名并成为唯一的「TUI 主题」（固定深色）；
+  旧配置里的 `cli` 读取时自动迁移为 `tui`。
+- **纯命令行模式**：TUI 主题下点击窗口底部提示符 `PS C:\Users\名字>` 进入全屏命令行；`help` / `/?`
+  输出命令指南，`gui` 返回 TUI 界面；另有 `page`、`versions`、`launch`、`clear`，支持 ↑/↓ 历史与 Ctrl+L 清屏。
+
+### 打包
+- 版本号 `0.8.7`（纯数字，MSI / MSIX 可用），Android `versionCode` 9891。
+- 全平台由 `build-tauri` 工作流统一构建：Windows x64 / x86 / arm64 的 NSIS、MSI、便携 ZIP、MSIX
+  （自签名 + `.cer`），Linux `deb` / `AppImage`（x86_64 / aarch64 / armv7l deb），macOS `dmg`
+  （Intel / Apple Silicon，未签名）；打 `v0.8.7` 标签后汇总为 Draft Release。
+
 ## 0.8.7-dev3（TUI 主题合并与纯命令行模式，2026-12-19）
 
 ### 变更
