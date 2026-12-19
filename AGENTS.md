@@ -770,6 +770,29 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
   所以用 `LAUNCH_CANCEL_SUPPORTED`（非 android / ios）决定是否显示取消按钮，移动端保持禁用。
 - 自定义主页（iframe SDK）已经拿到 `starting / running / busy` 与 `stopLaunch`，不在此列。
 
+### 4.16 原生文件拖放（拖 mod / 资源包 / 整合包进窗口）
+
+**现象**：从资源管理器把 mod 拖到实例管理「拖拽一个或多个 mod 文件到此处」区域没有反应。
+
+**根因有两层，缺一不可**：
+1. Tauri 默认 `dragDropEnabled: true`：Windows 上 OLE 拖放由 wry 原生层接管，WebView2 **不再派发**
+   HTML5 的 `dragover / drop`，页面上原有 `onDrop` + `getPathForFile(File)` 完全收不到事件。
+   原生层只发 `tauri://drag-enter/over/drop/leave` 事件，载荷带文件绝对路径与窗口内**物理像素**坐标。
+2. 即使前端拿到了路径，`manage:installLocalMod` / `manage:installLocalResource` / `modpack:probe`
+   都会调用 `desktop::require_picked_file`：文件必须登记在 `PickedFiles` 授权表里（原先只有原生
+   文件选择器会登记）。拖放路径没登记就会被拒（「请使用文件选择器重新选择这个文件」）。
+
+**做法**：
+- `src/renderer/src/native-drop.ts` 统一监听 `getCurrentWebview().onDragDropEvent`：物理坐标按
+  `window.devicePixelRatio` 换成 CSS 像素，用 `document.elementFromPoint` + `target.contains` 做命中
+  （自动尊重遮罩与滚动），只在命中投放区时高亮并在 `drop` 时把 `payload.paths` 交给回调。
+  投放区用 `useNativeDropTarget(ref, { onActive, onDrop })` 登记；原有的 DOM `onDragOver/onDrop`
+  保留给非 Tauri 的浏览器环境，**不要**在 Tauri 下再走 `getPathForFile`（那里没有 DOM File）。
+- 同时在 Rust 侧 `desktop::init` 给主窗口监听 `tauri://drag-drop`，把落下的普通文件用
+  `picked_snapshot` 做快照后登记进 `PickedFiles`（`grant_dropped`），与文件选择器共用同一份一次性
+  授权（窗口代际、元数据绑定、4096 上限一致）。主窗口 capability 只有 `allow-listen/unlisten`，
+  前端无法伪造该事件扩大授权；不要把授权改成由前端 IPC 传路径。
+
 ---
 
 ## 5. 主进程 / Electron 陷阱（代码已归档至 `HCMCL_old/`，仅供对照）

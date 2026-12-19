@@ -37,6 +37,26 @@ pub(crate) fn init(app: &AppHandle) {
     // 预先登记能力槽，避免已经入场但尚未初始化的旧 IPC 在退出取消后重新创建它。
     app.manage(PickedFiles::default());
     desktop_export::init(app);
+    // 系统拖放只有原生层能收到（`dragDropEnabled` 默认开启时 WebView 不派发 HTML5 drop）。
+    // 在真实 OLE 拖放结束时，把落下的文件登记进与文件选择器同一份一次性授权表，
+    // 之后前端调用 manage:installLocalMod / installLocalResource / modpack:probe 时
+    // require_picked_file 才会放行。前端没有 core:event:allow-emit，无法伪造该事件扩大授权。
+    if let Some(window) = app.get_webview_window("main") {
+        use tauri::Listener;
+        let handle = app.clone();
+        window.listen("tauri://drag-drop", move |event| {
+            if let Some(state) = handle.try_state::<PickedFiles>() { let _ = grant_drop_event(event.payload(), &state); }
+        });
+    }
+}
+/// 解析 `tauri://drag-drop` 事件载荷并登记落下的文件。只由原生拖放事件调用；
+/// 载荷来自 wry 的 `{ paths, position }`，position 与本函数无关。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn grant_drop_event(payload: &str, state: &PickedFiles) -> Result<(), String> {
+    let payload = serde_json::from_str::<Value>(payload).map_err(|_| pick_required())?;
+    let paths = payload.get("paths").and_then(Value::as_array).ok_or_else(pick_required)?;
+    let paths = paths.iter().filter_map(Value::as_str).take(4096).map(PathBuf::from).collect::<Vec<_>>();
+    state.grant_dropped(&paths)
 }
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn cancel_for_window(app: &AppHandle) {
@@ -307,6 +327,21 @@ impl PickTicket {
     }
 }
 impl PickedFiles {
+    /// 登记一次系统拖放落下的普通文件：只由原生 `tauri://drag-drop` 事件调用，
+    /// 与文件选择器共用同一份一次性授权（窗口代际 / 数量上限 / 元数据快照同样适用）。
+    fn grant_dropped(&self, paths: &[PathBuf]) -> Result<(), String> {
+        if paths.is_empty() || paths.len() > 4096 { return Err(pick_required()); }
+        let generation = {
+            let state = self.0.lock().map_err(|_| pick_required())?;
+            if state.destroyed { return Err(pick_required()); }
+            state.generation
+        };
+        // 目录、符号链接、拖入前已消失的文件不登记；资源导入只接受普通文件。
+        let snapshots = paths.iter().filter_map(|path| picked_snapshot(path).ok()).collect::<Vec<_>>();
+        if snapshots.is_empty() { return Err(pick_required()); }
+        self.0.lock().map_err(|_| pick_required())?.register(generation, snapshots)
+    }
+
     /// 内部默认来源登记：用当前授权代际绑定真实目录身份；窗口销毁后自然失效。
     fn grant_directory(&self, path: &Path) -> Result<(), String> {
         // 与 require_picked_directory 使用同一路径规范化，避免 Windows verbatim 前缀导致查表不一致。
@@ -955,6 +990,29 @@ mod tests {
         assert!(grants.register(0, vec![snapshot.clone()]).is_err());
         assert!(grants.register(1, vec![snapshot.clone()]).is_ok());
         grants.clear(true); assert!(grants.register(2, vec![snapshot]).is_err());
+    }
+    #[test]
+    fn dropped_files_join_the_same_picked_scope() {
+        let temp = Temporary::new();
+        let path = temp.file("dropped.jar", b"jar");
+        let (canonical, stamp) = picked_snapshot(&path).unwrap();
+        let grants = PickedFiles::default();
+        // 原生事件载荷解析：拖入目录不登记，普通文件按快照登记；与选择器同一套 require 判定。
+        let payload = json!({"paths": [path_text(&temp.0).unwrap(), path_text(&path).unwrap()], "position": {"x": 1, "y": 2}});
+        grant_drop_event(&payload.to_string(), &grants).unwrap();
+        assert!(grant_drop_event("not-json", &grants).is_err());
+        assert!(grant_drop_event("{\"paths\":\"no\"}", &grants).is_err());
+        {
+            let state = grants.0.lock().unwrap();
+            assert!(state.require(&canonical, &stamp).is_ok());
+            assert_eq!(state.files.len(), 1);
+        }
+        fs::write(&path, b"changed after drop").unwrap();
+        let (canonical, changed) = picked_snapshot(&path).unwrap();
+        assert!(grants.0.lock().unwrap().require(&canonical, &changed).is_err());
+        assert!(grants.grant_dropped(&[]).is_err());
+        grants.0.lock().unwrap().clear(true);
+        assert!(grants.grant_dropped(&[path]).is_err());
     }
     #[test]
     fn picker_rejects_directory_relative_uri_and_unselected_metadata() {

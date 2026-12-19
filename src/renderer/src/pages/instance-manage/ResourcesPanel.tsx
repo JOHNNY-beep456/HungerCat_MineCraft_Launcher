@@ -1,8 +1,9 @@
-import type { DragEvent } from 'react'
+import { useRef, type DragEvent } from 'react'
 import type { ResourceFile, ResourceUpdateInfo } from '@shared/types'
 import { useApp } from '../../store'
 import { modListTitles } from '../../mod-title'
 import { Button, Checkbox, Icon } from '../../components/ui'
+import { useNativeDropTarget } from '../../native-drop'
 import { formatBytes } from './shared'
 import { OnlineInstaller } from './OnlineInstaller'
 
@@ -62,6 +63,12 @@ export function ResourcesPanel({
   const isShader = variant === 'shader'
   // 光影的目录名是 shaderpacks，资源包是 resourcepacks。
   const dirKind: 'resourcepacks' | 'shaderpacks' = isShader ? 'shaderpacks' : 'resourcepacks'
+  const dropRef = useRef<HTMLDivElement>(null)
+  // Tauri 桌面下文件拖放走原生事件（DOM drop 收不到），按指针位置路由到本投放区。
+  useNativeDropTarget(dropRef, {
+    onActive: setDragOver,
+    onDrop: (paths) => onInstallLocal(paths, dirKind)
+  })
 
   return (
     <div className="space-y-3">
@@ -82,6 +89,7 @@ export function ResourcesPanel({
       )}
 
       <div
+        ref={dropRef}
         className={`rounded-2xl border-2 border-dashed p-5 text-center transition-colors ${dragOver ? 'opacity-80' : ''}`}
         style={{ borderColor: dragOver ? 'var(--fill-primary)' : 'var(--divider)' }}
         onDragOver={(e) => {

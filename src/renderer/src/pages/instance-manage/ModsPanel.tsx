@@ -1,8 +1,9 @@
-import type { DragEvent } from 'react'
+import { useRef, type DragEvent } from 'react'
 import type { ModEntry, ModrinthProject, ResourceUpdateInfo } from '@shared/types'
 import { useApp } from '../../store'
 import { modListTitles } from '../../mod-title'
 import { Button, Checkbox, Icon, LoadingState, Segmented, Spinner } from '../../components/ui'
+import { useNativeDropTarget } from '../../native-drop'
 import { formatBytes } from './shared'
 import type { ResFilter } from './types'
 
@@ -68,6 +69,12 @@ export function ModsPanel({
   onToggleSelect: (path: string) => void
 }): JSX.Element {
   const { t, settings } = useApp()
+  const dropRef = useRef<HTMLDivElement>(null)
+  // Tauri 桌面下文件拖放由原生层接管（DOM drop 收不到），通过原生事件按指针位置路由到这里。
+  useNativeDropTarget(dropRef, {
+    onActive: setDragOver,
+    onDrop: (paths) => void onInstallLocals(paths)
+  })
   return (
     <div className="space-y-4">
       {settings.mode !== 'local' && (
@@ -134,6 +141,7 @@ export function ModsPanel({
       )}
 
       <div
+        ref={dropRef}
         className={`rounded-2xl border-2 border-dashed p-5 text-center transition-colors ${dragOver ? 'opacity-80' : ''}`}
         style={{ borderColor: dragOver ? 'var(--fill-primary)' : 'var(--divider)' }}
         onDragOver={(e) => {

@@ -7,6 +7,7 @@ import { useAutoTranslate } from '../translate'
 import type { TFunction } from '../i18n'
 import { useLaunchGate, useRuntimeActions } from '../runtime'
 import { Button, Icon, LoadingState, Segmented, Select, Spinner } from '../components/ui'
+import { useNativeDropTarget } from '../native-drop'
 
 export function InstancesPage({ onManage }: { onManage: (versionId: string) => void }): JSX.Element {
   const { settings, selectedAccount, reloadSettings, t } = useApp()
@@ -405,6 +406,15 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
     if (path) void beginImport(path)
   }
 
+  const pageDropRef = useRef<HTMLDivElement>(null)
+  // Tauri 桌面下文件拖放由原生层接管（DOM drop 收不到）：整页作为整合包导入投放区。
+  useNativeDropTarget(pageDropRef, {
+    onActive: setDragOver,
+    onDrop: (paths) => {
+      if (paths[0]) void beginImport(paths[0])
+    }
+  })
+
   // 「原版」在加载器筛选里的取值（loader 为 null 时用它，避免与真实加载器名冲突）。
   const VANILLA = '__vanilla__'
 
@@ -456,6 +466,7 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
 
   return (
     <div
+      ref={pageDropRef}
       className="flex h-full flex-col gap-5"
       onDragOver={(e) => {
         e.preventDefault()
