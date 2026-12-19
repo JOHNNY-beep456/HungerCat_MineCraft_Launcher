@@ -247,9 +247,43 @@ impl ProcessGroup {
 impl Drop for ProcessGroup { fn drop(&mut self) { self.kill(); #[cfg(windows)] win_job::close(self.job); } }
 struct OwnedChild { child: Child, group: ProcessGroup }
 impl Drop for OwnedChild { fn drop(&mut self) { self.group.kill(); let _ = self.child.kill(); let _ = self.child.wait(); } }
+/// Windows：把超过 MAX_PATH 的可执行路径换成 8.3 短路径。
+///
+/// java.exe 从超长路径启动时能创建进程，但自身找不到同目录的 java.dll（打印
+/// `Error: could not find java.dll` 后退出），自动探测会把它判成无效运行时；
+/// 便携版数据根下的 `java/<major>/…/runtime/<jdk>/bin/java.exe` 很容易超过 260。
+/// 8.3 短路径只有几十个字符，java.exe 用它就能正常运行；返回值不能带 `\\?\` 前缀
+/// （带前缀时 JVM 初始化直接崩溃）。卷关闭 8.3 时拿不到更短的路径，原样返回。
+#[cfg(windows)]
+fn windows_short_process_path(path: &Path) -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    if path.as_os_str().len() < 240 { return path.to_path_buf(); }
+    #[link(name = "kernel32")]
+    extern "system" { fn GetShortPathNameW(long: *const u16, short: *mut u16, len: u32) -> u32; }
+    let original = path.as_os_str().encode_wide().collect::<Vec<u16>>();
+    // GetShortPathNameW 需要 `\\?\` 前缀才能处理超过 MAX_PATH 的输入。
+    let mut input: Vec<u16> = if path.to_string_lossy().starts_with(r"\\?\") {
+        original
+    } else {
+        r"\\?\".encode_utf16().chain(original).collect()
+    };
+    input.push(0);
+    let mut buffer = vec![0u16; 1024];
+    let n = unsafe { GetShortPathNameW(input.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) };
+    if n == 0 || n as usize >= buffer.len() { return path.to_path_buf(); }
+    buffer.truncate(n as usize);
+    let short = PathBuf::from(OsString::from_wide(&buffer));
+    let text = short.to_string_lossy().into_owned();
+    let cleaned = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    let long_text = path.to_string_lossy();
+    let long_len = long_text.strip_prefix(r"\\?\").unwrap_or(&long_text).len();
+    if cleaned.len() < long_len { PathBuf::from(cleaned) } else { path.to_path_buf() }
+}
 fn spawn_process(program: &Path, args: &[String], cwd: Option<&Path>) -> Result<(Child, ProcessGroup)> {
     if !native_game_supported() { return Err(MOBILE_RUNTIME_BOUNDARY.into()); }
     if !program.is_absolute() || args.len() > 32_768 || args.iter().any(|a| a.contains('\0') || a.len() > 1024 * 1024) || args.iter().map(String::len).sum::<usize>() > 4 * 1024 * 1024 { return Err("Java 可执行路径或进程参数无效".into()); }
+    #[cfg(windows)] let program = windows_short_process_path(program);
     let mut command = Command::new(program); command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()); if let Some(dir) = cwd { command.current_dir(dir); }
     #[cfg(unix)] { use std::os::unix::process::CommandExt; command.process_group(0); }
     #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000004); }
@@ -1187,6 +1221,25 @@ pub async fn call(channel:&str,args:&[Value],settings:&Value,account:Option<&Val
 
 #[cfg(test)] mod tests{
     use super::*;
+    #[test]
+    fn installed_java_layouts_are_discovered_from_data_root() {
+        // 数据根 java/ 下：当前布局 `<major>/temurin…/runtime/<jdk>/bin/java`
+        // 与 0.8.4–0.8.6 在 java/ 里又多套一层 java/ 的旧布局，都必须被自动检测扫到。
+        let temp = TempRoot::new();
+        let data_root = temp.0.join("HCMCL");
+        let exe = if cfg!(windows) { "java.exe" } else { "java" };
+        let current = data_root.join("java/17/temurin-windows-x64-new/runtime/jdk-17.0.21.1+2-jre/bin");
+        let legacy = data_root.join("java/java/21/temurin-windows-x64-old/runtime/jdk-21.0.7+6-jre/bin");
+        for dir in [&current, &legacy] { fs::create_dir_all(dir).unwrap(); fs::write(dir.join(exe), b"stub").unwrap(); }
+        let settings = json!({"gameDirAbs": data_root.join(".minecraft"), "javaRootAbs": data_root.join("java")});
+        let dirs = roots(&settings).unwrap();
+        let mut budget = 3000;
+        let mut found = BTreeSet::new();
+        for dir in java_scan_roots(&dirs, text(&settings, "javaRootAbs")) { scan_java(&dir, 0, &mut budget, &mut found); }
+        let found: Vec<_> = found.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        assert!(found.iter().any(|p| p.contains("temurin-windows-x64-new")), "当前布局未被扫描到: {found:?}");
+        assert!(found.iter().any(|p| p.contains("temurin-windows-x64-old")), "旧嵌套布局未被扫描到: {found:?}");
+    }
     #[test]
     fn java_scan_roots_put_data_root_first_and_keep_legacy_game_dir() {
         let dirs = vec![("默认".to_string(), PathBuf::from("C:/mc")), ("alt".to_string(), PathBuf::from("D:/mc2"))];

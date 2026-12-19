@@ -702,15 +702,6 @@ impl Storage {
         self.resolve_game_dir(&data)
     }
 
-    /// Java 运行时的统一安装根：跟随数据根（便携版即 `exe/HCMCL/java`）。
-    /// 与游戏目录解耦，换 gameDir / 换实例都不会让已装运行时“丢失”。
-    pub(crate) fn java_root(&self) -> Result<PathBuf> {
-        let root = self.context.root.join("java");
-        create_private_dir(&root)?;
-        let root = fs::canonicalize(&root).map_err(|_| "无法解析 Java 运行时目录".to_string())?;
-        Ok(root)
-    }
-
     fn resolve_game_dir(&self, data: &Data) -> Result<PathBuf> {
         let path = PathBuf::from(data.settings["gameDir"].as_str().ok_or("游戏目录无效")?);
         if path.is_absolute() { Ok(path) }
@@ -1811,10 +1802,10 @@ mod tests {
         let storage = fixture.storage(true);
         // 换游戏目录不应改变 Java 安装根：便携版始终是数据根下的 java/。
         call(&storage, "settings:set", &[json!({"gameDir":path_string(&fixture.root.join("other"))})]);
-        let root = storage.java_root().expect("解析 Java 安装根");
-        assert_eq!(root, fs::canonicalize(fixture.root.join("java")).expect("规范化 Java 安装根"));
-        assert!(root.is_dir());
-        assert_eq!(call(&storage, "settings:get", &[])["javaRootAbs"], json!(path_string(&fixture.root.join("java"))));
+        // java:install 以数据根为基准，publish 在其中再建 java/<major>；
+        // 与只读派生字段 javaRootAbs 指向同一个目录。
+        let root = storage.data_root_for_backend().join("java");
+        assert_eq!(call(&storage, "settings:get", &[])["javaRootAbs"], json!(path_string(&root)));
     }
 
     #[test]

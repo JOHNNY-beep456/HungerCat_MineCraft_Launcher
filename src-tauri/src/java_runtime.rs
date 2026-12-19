@@ -622,7 +622,12 @@ fn publish(stage: &mut Stage, payload: &Path, root: &Path, major: u64, os: &str,
     if payload.parent() != Some(stage.root.as_path()) { return Err("Java staging 路径无效".into()); }
     let parent = downloads::inside_path(root, Path::new("java").join(major.to_string()))?;
     fs::create_dir_all(&parent).map_err(|_| "无法创建 Java 最终目录")?;
-    let final_name = format!("temurin-{os}-{arch}-{digest}-{}", uuid::Uuid::new_v4());
+    // 目录名保持很短：便携版常被解压到较深目录，而 java.exe 所在完整路径超过 MAX_PATH
+    // 时，java.exe 自己会因找不到 java.dll 失败退出（探测与启动都受影响）。摘要前 12 位
+    // 标识安装包，后 8 位随机数保证重复安装不冲突。
+    let digest_short: String = digest.chars().take(12).collect();
+    let unique = uuid::Uuid::new_v4().simple().to_string();
+    let final_name = format!("{digest_short}-{}", &unique[..8]);
     safe_component(&final_name)?;
     let final_root = downloads::inside_path(&parent, &final_name)?;
     let mut reservation=Reservation::new(final_root.clone())?;
@@ -787,8 +792,10 @@ pub async fn call(app:&tauri::AppHandle,channel:&str,args:&[Value],settings:&Val
     desktop_only()?;target_platform()?;
     if args.len()!=1 { return Err("java:install 需要一个 Java 主版本整数参数".into()); }
     let major=valid_major(&args[0])?;
-    // 统一装到数据根 java/（便携版即 exe/HCMCL/java），不再依赖当前游戏目录。
-    let root=app.state::<crate::storage::Storage>().java_root()?;
+    // install_worker 内部（publish / 缓存 / staging）都自己再拼 `java/`、`.hcmcl-cache/java/`，
+    // 所以这里必须传数据根，而不是已经带了一层 `java` 的 java_root()——否则便携版会落到
+    // `HCMCL/java/java/<major>/…`，比自动检测扫描的 `HCMCL/java` 多套一层。
+    let root=app.state::<crate::storage::Storage>().data_root_for_backend();
     let registration=downloads::JobGuard::register(&root,&format!("java-{major}"))?;
     let cancel=registration.cancel();let active=ActiveInstall::register(cancel.clone())?;
     let _cancel_on_drop=CancelOnDrop(cancel);
