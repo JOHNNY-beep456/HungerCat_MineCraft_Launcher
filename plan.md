@@ -2753,10 +2753,21 @@ SHA-256 `249E6185CE61B1B9906E778642C4D2F2E88FE82B32BE8C41AD8FCC7B886ABB7F`
 Linux 出 deb / AppImage，macOS 出 dmg，汇总到 Draft Release 后去商店包、发布为 Latest。
 
 **过程记录**：
-- （待回填：提交哈希、标签、CI run、Release 时间、产物数）
+- 提交 `a5f9b85 feat: 0.8.6（TUI 与命令行主题、校验按钮并入筛选栏、下载重定向先询问）`（24 文件 / 1180 插入），
+  推送 main，打 `v0.8.6` 标签；CI run **50413655231** 触发，约 30 分钟后 9 个 job 全绿
+  （Windows x64 / x86 / arm64、Linux x86_64 / aarch64 / armv7l、macOS、Store 上传包、Draft Release）。
+- 提交前验证：`npm run typecheck` 退出码 0；`test-i18n.mjs` 14/0、`test-custom-rows.mjs` 9/0、
+  `test-mod-compat.mjs` 7/0；完整性检查 379 个对象 0 个 Low；`npm run build:tauri:web` 通过。
+- Draft Release 初版直接为 25 个产物（工作流的「移除商店提交包」步骤生效，未混入 `.msixbundle` / `.msixupload`）。
+- 用临时 notes 文件替换 Release 正文（含 0.8.6 更新日志与产物说明）后
+  `gh release edit v0.8.6 --draft=false --latest` 发布；`gh api .../releases/latest` 确认
+  `tag_name: v0.8.6`、`prerelease: false`、`draft: false`、`published_at: 2026-12-19T00:17:32Z`、25 个产物；
+  临时 notes 文件已删除。
 
 **结果**：
-- （待回填）
+- Release **v0.8.6** 已发布为 Latest（2026-12-19）。
+- 本次改动与 0.8.6-dev1 ~ dev3 的功能代码全部进入 main（`a5f9b85`）。
+- 文档回填提交见 `docs: 回填 0.8.6 发版结果`。
 
 **未验证**：`0.8.6` 的 Windows 安装包真机覆盖安装、MSI / MSIX 安装、macOS dmg 与 Linux deb / AppImage 启动；
 TUI / 命令行主题的实机观感；重定向弹窗真实 302 场景；Android 本轮未出 APK（versionCode 9887 仅登记）。

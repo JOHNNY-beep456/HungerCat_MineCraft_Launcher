@@ -21,9 +21,8 @@
 - **资源下载遇到重定向（302 等）时先询问**：弹出对话框显示新地址，点「继续下载」才跟随，点「取消」则停止；
   同一目标主机本次运行只问一次；重定向目标只接受标准 HTTPS；移动端仍直接报错。
 - **版本号**：`0.8.6`（纯数字，MSI / MSIX 可用），Android `versionCode` 9887。
-- **产物**：CI 全平台构建——Windows 三架构 NSIS / MSI / 便携 ZIP / MSIX，Linux `deb` / `AppImage`
-  （x86_64、aarch64、armv7l deb），macOS `dmg`（Intel / Apple Silicon，未签名）；推 `v0.8.6`
-  标签后汇总为 Draft Release。
+- **产物**：已由 CI 全平台构建并发布 Release（25 个产物）——Windows 三架构 NSIS / MSI / 便携 ZIP / MSIX，
+  Linux `deb` / `AppImage`（x86_64、aarch64、armv7l deb），macOS `dmg`（Intel / Apple Silicon，未签名）。
 
 ### 上一版：0.8.6-dev3（资源下载重定向先询问）
 

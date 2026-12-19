@@ -30,9 +30,11 @@
 
 ### 打包
 - 版本号 `0.8.6`（纯数字，MSI / MSIX 可用），Android `versionCode` 9887。
-- CI 全平台构建——Windows 三架构 NSIS / MSI / 便携 ZIP / MSIX，Linux `deb` / `AppImage`
-  （x86_64、aarch64、armv7l deb），macOS `dmg`（Intel / Apple Silicon，未签名）；推 `v0.8.6`
-  标签后汇总为 Draft Release。
+- 全平台由 `build-tauri` 工作流统一构建：Windows x64 / x86 / arm64 的 NSIS、MSI、便携 ZIP、
+  MSIX（自签名 + `.cer`），Linux `deb` / `AppImage`（x86_64 / aarch64 / armv7l deb），
+  macOS `dmg`（Intel / Apple Silicon，未签名）；推 `v0.8.6` 标签后汇总为 Draft Release。
+- CI run `50413655231` 全绿，Release **v0.8.6**（25 个产物，非预发布、Latest）已于
+  2026-12-19 发布。
 
 ## 0.8.6-dev3（资源下载重定向先询问，2026-12-19）
 
