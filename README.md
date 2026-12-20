@@ -1,5 +1,3 @@
-# 本项目不接受PR！！！
-
 # HungerCat MineCraft Launcher
 
 基于 **Tauri v2 + Rust + React** 的 Minecraft Java 版启动器，覆盖 **Windows / macOS / Linux / Android**，界面采用 **Apple Design** 风格，微软登录使用**免申请的 OAuth 设备代码流**。
