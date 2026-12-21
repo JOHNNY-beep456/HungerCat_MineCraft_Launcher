@@ -1054,6 +1054,11 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
       并配置 `HC_TRUSTED_PROXIES`（默认不信任任何转发头）。
     - `server.zip` 可能包含完整源码与凭据：**禁止随站点部署**（配置已拒绝访问），并从线上根目录删除；如曾暴露需轮换
       管理员密码、SMTP 密码、GitHub Token / Webhook Secret 与 S3 密钥。
+12. **横向标签页 `overflow-x: auto` 必须同时 `overflow-y: hidden`**：CSS 规范下 `overflow-x: auto` 会把
+    `overflow-y` 的计算值也变成 `auto`；`.tabs` 里 `.tab { margin-bottom: -1px; border-bottom: 2px }` 会让内容
+    纵向溢出 1px，Windows 上一旦滚动条为默认样式就会出现一条带上下箭头的纵向滚动条（用户截图报过）。
+    `components.css` 的 `.tabs` 已加 `overflow-y: hidden`、`padding-bottom: 1px` 容纳选中下划线，并隐藏窄屏横向滚动条
+    （`scrollbar-width: none` + `::-webkit-scrollbar`）。同类 `overflow-x: auto` 容器同理。
 
 ---
 
