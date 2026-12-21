@@ -3415,3 +3415,41 @@ CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64�
   界面外观只在无头 Chromium 静态夹具截图核对，未覆盖真实 React 交互与 WebView2 渲染。
 - 历史容量 30 条与约 300 万字符预算按 localStorage JSON 长度估算；未在真实配额已满的 WebView 中实测配额失败路径（`saveRecruitState` 仍沿用现有静默失败语义）。
 - 仅本机 Windows x64 NSIS；未构建 Android APK、其它平台包，也未验证 MSI / MSIX。
+
+## 103. 0.8.8 正式版与全平台发版（2026-12-21，UTC+08:00）
+
+**需求**：更新版本号至 `0.8.8` 并全平台 / 架构打包发版；`README.md` 只保留项目介绍与最新版更新日志（删除旧版本更新日志）；
+给定更新日志：①禁用了“液态玻璃”、“模糊玻璃”主题；②删除了“PCL2主题”主题；③优化了“我的世界风格”主题；④修复了一些问题；⑤喝了一杯卡布奇诺~。
+
+**版本与文档**：
+- 五处版本号同改 `0.8.8`（`package.json`、`package-lock.json` 两处、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、
+  `src-tauri/Cargo.lock`），`tauri.conf.json` 的 Android `versionCode` 9897 → **9898**。
+- `README.md` 重写为「项目介绍 + 功能特性 + 技术栈 + 最新版本 0.8.8 更新日志 + 说明」，删除全部旧版本段落；`CHANGELOG.md` 顶部新增
+  `## 0.8.8（2026-12-21）` 并写入上述 5 条更新日志（保留历史版本小节）；`AGENTS.md` 当前版本行更新为 `0.8.8` / `versionCode 9898` / `plan.md` 第 43–103 节。
+- 把工作区 dev1~dev6 及此前未提交的 BA 主题 / 招募彩蛋与历史、Minecraft Java 版主题素材（纹理、像素字体、OFL）、主题拖动条、
+  测试脚本、HCMCL CLI 源目录与 `.github/workflows/publish-hcmcl-cli.yml` 一并提交；rebase 到远端 `760d244 Update README.md`
+  （其移除了 README 的「本项目不接受 PR」标题）后推送，提交 `c73532c feat: 0.8.8（BA 主题与招募历史、全主题拖动条、我的世界 Java 版主题）`，
+  打标签 `v0.8.8` 并推送。
+
+**发版过程**：
+- 触发 `.github/workflows/build-tauri.yml` CI run **50775530638**（约 25 分钟），9 个 job 全部成功：
+  Windows x64 / x86 / arm64、Linux x86_64 / aarch64 / armv7l、macOS（x86_64 + aarch64）、Store 上传包、Draft Release。
+- 纯数字 `0.8.8` 命中 `^\d+\.\d+\.\d+$` 通道，Windows 三架构均产出 NSIS + MSI + 便携 ZIP + 自签 MSIX（附 `.cer`）；Linux 产出
+  `deb`（x86_64 / aarch64 / armv7l）与 `AppImage`（x86_64 / aarch64）；macOS 产出 `dmg`（x86_64 / aarch64）。
+- Draft Release `v0.8.8` 初版 25 个产物（工作流「移除商店提交包」生效，无 `.msixbundle` / `.msixupload`）。
+- 用临时 notes 文件写入 0.8.8 五条更新日志与产物说明后执行 `gh release edit v0.8.8 --notes-file <tmp> --draft=false --latest` 发布；
+  `gh release view` / `gh api .../releases/latest` 确认 `tag_name: v0.8.8`、`draft: false`、`prerelease: false`、
+  `published_at: 2026-12-21T10:24:56Z`、25 个产物、Latest。临时 notes 文件已删除。
+- Release 地址：`https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/releases/tag/v0.8.8`。
+
+**验证**：
+- 提交前：`npm run typecheck` 0 错误；`npm run build:tauri:web` 成功；`test-theme-sliders` 60/0、`test-i18n` 14/0、
+  `test-ba-recruit-history` 30/0、`test-msix-store` 33/0；全量 `scripts/test-*.mjs` 仍仅 6 个既有失败（`test-tauri-ai-hud`、
+  `test-tauri-android-launcher`、`test-tauri-homepage`、`test-tauri-log-forwarding`、`test-tauri-mobile-debug-host`、`test-tauri-progress`）；
+  `node scripts/fix-artifact-integrity.mjs --check` 379 对象 0 Low。
+
+**未验证 / 边界**：
+- 未在本机安装运行本次 CI 产出的 Windows NSIS / MSI / MSIX / 便携 ZIP，也未在真机验证 macOS dmg 与 Linux deb / AppImage；
+  仅验证 CI 全绿与产物清单（25 项）。
+- Android 本轮未出 APK，`versionCode` 9898 仅登记；CE 版未同步。
+- 文档回填提交（本节）在 Release 发布之后单独推送，不移动 `v0.8.8` 标签。
