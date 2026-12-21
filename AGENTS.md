@@ -103,6 +103,10 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
     否则 `LIB` 会指向 x64 的 `kernel32.lib`；arm64 还要把 `C:\Program Files\LLVM\bin` 加进 PATH
     （ring 的汇编需要 clang）。
   - 打标签会汇总成 **Draft Release**，正文即更新日志；需要人工核对后再「发布」。
+  - **更新日志 / Release 正文只写更新日志条目**：GitHub Release 与 `CHANGELOG.md` 的对应版本小节只保留版本标题与
+    更新日志列表，**不要**附加「说明」「产物」等段落（产物清单直接看 Release 附件）；`README.md` 也只写项目介绍与
+    最新版更新日志，不再保留旧版本日志。需要替换 Release 正文时用
+    `gh release edit <tag> --notes-file <临时文件>`（通过 `releases/tags/<tag>` 的 `id` 走 API 核对 body），改完删除临时文件。
   - **联机内核必须按架构在 CI 里现编**：`resources/easytier/` 不入库，而
     `tauri.windows.conf.json` 又把它列为 bundle resources —— 缺文件时 Tauri 直接报
     `resource path ... doesn't exist` 而中止（0.8.2 的首次 CI 就是这么红的）。
