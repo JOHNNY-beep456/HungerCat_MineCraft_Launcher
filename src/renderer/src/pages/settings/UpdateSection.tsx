@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { createPortal } from 'react-dom'
 import type { DownloadProgress, UpdateCheckResult, UpdateInfo } from '@shared/types'
@@ -15,7 +15,11 @@ import { AutoFields } from './AutoSection'
  * 由 `AutoFields` 顺序渲染；当前版本与手动检查 / 下载是这里手工绘制的部分。
  */
 export function UpdateSection(): JSX.Element {
-  const { settings, t } = useApp()
+  const { settings, t, requestNavigate } = useApp()
+  const isBaTheme = settings.experimental === 'ba' && settings.mode !== 'minimal'
+  /** BA 主题彩蛋：版本号 2 秒内连续点击 7 次进入招募页。 */
+  const eggClicksRef = useRef(0)
+  const eggResetTimerRef = useRef<number | null>(null)
   const [appVersion, setAppVersion] = useState('')
   const [updateChecking, setUpdateChecking] = useState(false)
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null)
@@ -28,6 +32,42 @@ export function UpdateSection(): JSX.Element {
   useEffect(() => {
     void window.api.getVersion().then(setAppVersion).catch(() => setAppVersion(''))
   }, [])
+
+  // 主题 / 模式变化或组件卸载时清掉连点计数与定时器，避免旧点击串到别的主题里。
+  useEffect(() => {
+    eggClicksRef.current = 0
+    if (eggResetTimerRef.current !== null) {
+      window.clearTimeout(eggResetTimerRef.current)
+      eggResetTimerRef.current = null
+    }
+  }, [isBaTheme])
+
+  useEffect(
+    () => () => {
+      if (eggResetTimerRef.current !== null) {
+        window.clearTimeout(eggResetTimerRef.current)
+        eggResetTimerRef.current = null
+      }
+    },
+    []
+  )
+
+  /** 仅 BA 主题生效：连续点击版本号 7 次打开隐藏的夏莱招募彩蛋页。 */
+  const handleVersionClick = (): void => {
+    if (!isBaTheme) return
+    eggClicksRef.current += 1
+    if (eggResetTimerRef.current !== null) window.clearTimeout(eggResetTimerRef.current)
+    if (eggClicksRef.current >= 7) {
+      eggClicksRef.current = 0
+      eggResetTimerRef.current = null
+      requestNavigate('ba-recruit')
+      return
+    }
+    eggResetTimerRef.current = window.setTimeout(() => {
+      eggClicksRef.current = 0
+      eggResetTimerRef.current = null
+    }, 2000)
+  }
 
   // 订阅更新下载进度
   useEffect(() => {
@@ -118,7 +158,19 @@ export function UpdateSection(): JSX.Element {
               （announcementDisplay → autoCheckLauncherUpdate → autoCheckHomepageUpdate） */}
           <AutoFields section="announce" />
           <Row label={t('settings.row.currentVersion')}>
-            <span className="chip">{appVersion || '…'}</span>
+            {isBaTheme ? (
+              <button
+                type="button"
+                className="chip ba-version-chip"
+                data-ba-egg="version"
+                onClick={handleVersionClick}
+                aria-label={`${t('settings.row.currentVersion')} ${appVersion || ''}`.trim()}
+              >
+                {appVersion || '…'}
+              </button>
+            ) : (
+              <span className="chip">{appVersion || '…'}</span>
+            )}
           </Row>
           <div>
             <div className="mb-2 flex items-center justify-between">

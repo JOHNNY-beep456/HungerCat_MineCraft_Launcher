@@ -271,7 +271,6 @@
   "settings.row.winui3": "WinUI 3 風格（Win11）",
   "settings.row.winui2": "WinUI 2 風格（Win10）",
   "settings.row.minecraft": "我的世界風格",
-  "settings.row.pcl2": "PCL2主題",
   "settings.row.tui": "TUI 主題",
   "settings.skin.locked": "目前主題已接管此項，切換其它主題後可修改",
   "settings.exp.github.system": "跟隨主題",
@@ -370,5 +369,11 @@
   "settings.common.cancel": "取消",
   "settings.updLog.title": "發現新版本 v{v}",
   "settings.updLog.notes": "更新日誌",
-  "settings.updLog.empty": "暫無更新日誌。"
+  "settings.updLog.empty": "暫無更新日誌。",
+  "settings.row.ba": "BA 主題（蔚藍檔案）",
+  "settings.ba.previewHint": "晴空 / 夏萊夜色隨系統明暗切換；首頁展示阿羅娜與白子，其它頁面只保留天空與光環裝飾。",
+  "settings.ba.sky": "晴空",
+  "settings.ba.night": "夏萊夜色",
+  "settings.ba.aronaAlt": "阿羅娜",
+  "settings.ba.shirokoAlt": "砂狼白子"
 }

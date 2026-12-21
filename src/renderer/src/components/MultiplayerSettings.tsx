@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useApp } from '../store'
-import { Button, Icon, Switch } from './ui'
+import { Button, Icon, Switch, rangeStyle } from './ui'
 import { MCTIER_REPO, MCTIER_LICENSE, MCTIER_WEBSITE } from './MultiplayerLicenseGate'
 
 /** 自定义节点条目（内置节点不存进设置）。 */
@@ -489,7 +489,8 @@ export function MultiplayerSettings({ onBack }: { onBack: () => void }): JSX.Ele
               step={0.05}
               value={s.multiplayerSoundVolume}
               onChange={(e) => set('multiplayerSoundVolume', Number(e.target.value))}
-              className="mp-range no-drag w-full"
+              className="hc-range mp-range no-drag w-full"
+              style={rangeStyle(s.multiplayerSoundVolume, 0, 1)}
             />
           </div>
           <div className="mt-2 space-y-2">
@@ -836,11 +837,12 @@ function SliderRow({
       </div>
       <input
         type="range"
-        className="mp-range no-drag w-full"
+        className="hc-range mp-range no-drag w-full"
         min={min}
         max={max}
         step={step}
         value={current}
+        style={rangeStyle(current, min, max)}
         onChange={(e) => onChange(Number(e.target.value))}
       />
     </div>

@@ -684,7 +684,8 @@ export interface LauncherSettings {
    *   github  GitHub（Primer）风格：实色画布 + 1px 描边 + 6px 圆角控件 + 焦点环
    *   winui2 WinUI 2（UWP / Win10）风格：直角控件 + Acrylic 亚克力 + 紧凑密度
    *   winui3 WinUI 3（Win11）风格：8px 圆角 + Mica 云母 + 宽松密度 + Segoe UI Variable
-   *   minecraft 我的世界（基岩版）风格：全直角 + 2px 立体倒角 + 库存面板灰 + 像素字体
+   *   minecraft 我的世界（Java 版）风格：全直角 + 黑色外框 + 立体倒角 + 物品栏槽位灰 + 草方块绿 + 羊毛 / 深板岩背景 + 像素字体
+   *   ba      BA 主题（蔚蓝档案）：晴空蓝白 / 夏莱夜色、光环装饰与角色立绘
    *   tui     TUI（命令行）主题：终端窗口观感、黑底等宽、底部可点击提示符，固定深色
    *   win10  Win10 桌面：自动全屏，功能以桌面图标呈现，双击打开
    * 用单一字段表达「相斥」，避免多个布尔同时为真。
@@ -699,7 +700,7 @@ export interface LauncherSettings {
     | 'winui2'
     | 'winui3'
     | 'minecraft'
-    | 'pcl2'
+    | 'ba'
     | 'tui'
     | 'win10'
   /**

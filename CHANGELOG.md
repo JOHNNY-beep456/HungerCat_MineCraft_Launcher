@@ -3,6 +3,112 @@
 本项目自 0.8.0 起主产品迁移为 **Tauri v2 + React + Rust**，Electron 版归档到 `HCMCL_old/`（仅本地保留，不入库）。
 下面按版本倒序记录面向用户的变更；内部实现细节与验证边界见 `plan.md`。
 
+## 0.8.8（2026-12-21）
+
+- 禁用了“液态玻璃”、“模糊玻璃”主题
+- 删除了“PCL2主题”主题
+- 优化了“我的世界风格”主题
+- 修复了一些问题
+- 喝了一杯卡布奇诺~
+
+## 0.8.8-dev6（移除 PCL2 主题与我的世界 Java 版风格重做，2026-12-20）
+
+### 变更
+- **移除 PCL2 主题**：
+  - `设置 → 外观 → 主题` 不再列出 PCL2；`experimental` 类型、Rust 设置校验、`SKIN_LOCKS`、三语 `core.json` 文案与 CSS / 拖动条 / 滚动条规则全部删除。
+  - 旧配置迁移：读取 `storage-state.json` 时把 `experimental: "pcl2"` 回落为默认玻璃（`off`），新写入 `pcl2` 被后端拒绝；新增 Rust 迁移测试 `removed_pcl2_skin_loads_as_off_and_is_no_longer_writable`。
+  - 账号导入的 PCL2 来源（`.reg` / 本机注册表解析）与本次主题移除无关，保持原样。
+- **我的世界主题改为 Minecraft Java Edition GUI 风格**：
+  - 面板 / 按钮 / 标签 / 小按钮：`#C6C6C6` 经典灰面板 + 2px 黑色外框 + 左上白 / 右下 `#555` 的像素立体倒角（`box-shadow` 绘制）；按钮悬停提亮、按下倒角翻面并下沉 1px；主按钮草方块绿、危险按钮红羊毛色；次级面板为反向倒角的凹入区。
+  - 输入框 / 文本域 / 下拉触发 / 分段容器：`#8B8B8B` 物品栏槽位底 + 左上 `#373737` / 右下 `#FFFFFF` 凹陷倒角 + 1px 黑边；输入文字与占位符使用槽位专用高对比度色；分段选中项 `.mica` 为凸起灰色 Java 按钮。
+  - 背景与标题栏：浅色档使用从网络获取的 Java 版**白色羊毛**纹理（`white_wool.png`），深色档使用**深板岩**纹理（`deepslate.png`），16×16 像素纹理平铺放大为 64px 像素块并启用像素化渲染；浅色羊毛上页面标题用深色文字，深色深板岩上用白色文字 + 硬投影（进入面板恢复面板文字色）；标题栏为灰面板 + 底部黑边 + 倒角；窗口控制按钮黑边倒角、悬停草绿 / 关闭红羊毛。
+  - 像素字体：内置**方舟像素字体 Ark Pixel 12px 比例版（zh_hans）**（SIL OFL-1.1，随包附带 `OFL.txt`），中英统一像素风并关闭字体合成加粗；纹理与字体的来源 URL、大小与 SHA-256 记录在 `src/renderer/src/assets/minecraft/SOURCES.md`（纹理版权归 Mojang / Microsoft，不属于 GPL）。
+  - 滑杆、首页内存条与滚动条改为 Java 按钮语言：黑边凹槽轨道 + 草方块绿进度 + 凸起灰色方形手柄（按下翻面）。
+- **回归测试**：`scripts/test-theme-sliders.mjs` 更新为 11 套现存皮肤，新增 PCL2 移除断言、羊毛 / 深板岩 16×16 PNG 与 woff2 字体 / OFL / SOURCES 校验、背景图片与像素字体规则断言（60 项断言）；`Cargo.lock` 版本读取兼容 CRLF。
+- **BA 招募彩蛋「历史招募」**：
+  - 彩蛋页顶部新增第三个页签「历史招募」（`recruit` / `students` / `history`）；每次签名成功并从 Modrinth / CurseForge 抽到真实资源后，向 `RecruitState.history` 追加一条 `RecruitHistoryEntry`（id / 时间 / `count: 1 | 10` / 本次签名 / 当次学生与资源快照）。资源抽取失败不写入历史，先签名后揭晓规则不变。
+  - 页面倒序展示历史（新→旧），每条显示招募时间、单发 / 十连、签名缩略图与结果卡；结果卡与当前招募结果共用 `RecruitResultCard`，历史卡片可展开资源完整简介与原页外链；签名缩略图点击后放大预览（Esc / 遮罩 / 关闭按钮关闭）。
+  - `storage.ts` 沿用 `hcmcl.baRecruit.v1`，旧快照无 `history` 字段时用最近一次 `lastResults / lastSignature / lastResultsAt` 补 1 条历史；显式 `history: []` 不会复活。最多 30 条，并对整份状态按约 300 万字符预算从最旧条目裁剪；损坏条目、重复 id、非法签名逐条清洗。
+  - 历史列表分页（每页 10 条 +「加载更多」），提供「清空历史」二次确认（只清 `history`，保留学生与最近结果）；「清空收藏」通过 `emptyRecruitState()` 清空全部（含历史与签名）。
+- **回归测试**：`scripts/test-ba-recruit-history.mjs`（esbuild 打包真实 `storage.ts` 用内存 localStorage 测数据逻辑 + UI / 三语 / CSS 源码断言，30 项）；`scripts/test-theme-sliders.mjs` 60 项。
+- 版本号 `0.8.8-dev6`（带预发布段，不适用于 MSI / MSIX），Android `versionCode` 9897；
+  本机 NSIS 安装包 `HungerCat MineCraft Launcher_0.8.8-dev6_x64-setup.exe`（同版本号重打，纳入纹理、像素字体与 BA 历史招募；
+  17,596,111 B / 16.78 MiB，SHA-256 `48B273B2F70B6A65543BCDA9A152C0A11B51BC0CFDBCE594F075D4D212271A59`），暂不同步 CE 版。
+
+## 0.8.8-dev5（全主题拖动条与滚动条样式，2026-12-20）
+
+### 变更
+- **原生滑杆按主题换肤**：
+  - 设置页「HUD 透明度」、联机设置音量与各项联机参数滑杆统一使用 `.hc-range` 与 `--hc-range-fill` 已填充进度，不再露出浏览器默认控件。
+  - 12 套主题（玻璃 / 模糊玻璃、Mica 云母、液态玻璃、Material 含 expressive 档、GitHub Primer、WinUI 3、WinUI 2、Minecraft、PCL2、TUI、BA 主题、Win10）各有独立的轨道粗细 / 圆角 / 填充、滑块造型与焦点环；极简模式统一扁平化，`prefers-reduced-motion` 关闭过渡，`prefers-contrast: more` 加粗手柄边框。
+- **首页内存分配条**：保留已用 / 预留分段与仅拖动语义，结构改为 `.mem-bar-track` / `.mem-bar-used` / `.mem-bar-reserved` / `.mem-bar-thumb`，滑块定位在预留上限；移除内联颜色与过渡，随 12 套主题切换造型。
+- **滚动条（可拖动条）按主题换肤**：
+  - 12 套皮肤的纵向 / 横向滚动条统一在样式表末尾集中维护，分别设计轨道、滑块、悬停与拖动状态（细胶囊、玻璃罩、直角方块、像素倒角、天蓝渐变等），极简模式退回细直角滑块。
+  - BA 招募页「我的学生」资源切换条的横向滚动条改为晴空淡蓝轨道 + 天蓝胶囊滑块，并移除 `scrollbar-width: thin`（Chromium 会因此退回系统灰色滚动条）。
+- **回归测试**：新增 `scripts/test-theme-sliders.mjs`（47 项断言），覆盖全部 range 入口、内存条结构、12 套皮肤与极简模式的拖动条 / 滚动条规则、BA 资源切换条滚动条及版本号一致性。
+- 版本号 `0.8.8-dev5`（带预发布段，不适用于 MSI / MSIX），Android `versionCode` 9896；
+  本机 NSIS 安装包 `HungerCat MineCraft Launcher_0.8.8-dev5_x64-setup.exe`（17,042,002 B / 16.25 MiB，
+  SHA-256 `31A82D71E02C8E8C4D7D4E2B6CEAE5A4D0B676F6C2F1D9C0D8B7507963E20DCA`），暂不同步 CE 版。
+
+## 0.8.8-dev4（BA 招募彩蛋：签名、学生立绘与真实 Modrinth / CurseForge 资源，2026-12-20）
+
+### 新增
+- **BA 招募彩蛋**：仅在 BA 主题且非极简模式下，`设置 → 公告 & 更新 → 当前版本` 的版本号 2 秒内连续点击 7 次进入隐藏的「夏莱特别招募」页；页面不进入侧栏 / 导航，可返回设置。
+  - 单发 / 十连招募，彩 3% / 金 18.5% / 蓝 78.5%，十连保底至少 1 名金色或彩色学生。
+  - **先签名、再揭晓**：签名前主界面只展示蓝 / 金 / 彩三档未揭晓卡背与「招募档案」提示，不提前露出任何学生立绘；签名弹窗右侧同样只放「签名后揭晓」卡背。招募前必须签署顾问签名（Canvas 签名板，支持鼠标 / 触屏 / 触控笔；未签名不能确认），签名保存在本机。
+  - 签名确认后，抽卡加载遮罩与结果卡展示抽中学生的立绘（单发 1 张 / 十连 10 张）；「我的学生」保留全部立绘、简介与真实资源。
+  - 蓝 / 金 / 彩分别附带资源包 / 模组 / 整合包，均通过主进程 `mods:search` 从 **Modrinth / CurseForge 实时随机抽取**真实项目（配置 CurseForge API Key 后两站合并参与，否则为 Modrinth；随机翻页并优先避免同次十连重复）。搜索失败或无可用资源时提示错误，**不会写入假资源或学生记录**。
+  - **我的学生**：展示 18 名《蔚蓝档案》学生（蓝 / 金 / 彩各 6 名）的**官方立绘**、姓名、社团与简介，以及与每名学生一起获得的真实资源（类型、名称、简介、Modrinth / CurseForge 来源徽章、图标与「查看原页」链接）；重复获得累计次数并可在同一学生的多个资源间切换；提供等级筛选、统计与清空收藏（二次确认）。收藏保存在 `localStorage`（`hcmcl.baRecruit.v1`）。
+- **素材**：新增 17 张学生立绘 WebP（由《蔚蓝档案》国服官网公开角色资料裁剪透明边、等比缩到高 900px 后转 WebP；砂狼白子复用首页 `shiroko.webp`）。来源 URL、输出尺寸与 SHA-256 校验值记录在 `src/renderer/src/assets/ba/SOURCES.md`；角色版权归 NEXON Games / Yostar，不属本项目 GPL 范围。
+- **文案**：新增三语 `ba.json`（zh-CN / zh-TW / en）与 18 名学生三语简介。
+- 版本号 `0.8.8-dev4`（带预发布段，不适用于 MSI / MSIX），Android `versionCode` 9895；
+  本机 NSIS 安装包 `HungerCat MineCraft Launcher_0.8.8-dev4_x64-setup.exe`（17,034,912 B / 16.25 MiB，
+  SHA-256 `8D8C9CC75D01041FC2C8E3A674AE2A14A886003FA16F1EA016DCBF31FCAAEC23`），暂不同步 CE 版。
+
+## 0.8.8-dev3（主题列表置灰与 BA 主题样式优化，2026-12-20）
+
+### 变更
+- **主题列表置灰**：`设置 → 外观 → 主题` 中的「液态玻璃」与「模糊玻璃」已禁用置灰、不可选；
+  已有旧配置仍会显示当前值，可随时切换到其他主题。
+- **BA 主题样式贴近《蔚蓝档案》游戏 UI**：
+  - 侧栏 / 顶栏当前项改为**斜切平行四边形**蓝底白字，侧栏顶部增加蓝青斜条；标题栏改为浅色 / 深蓝渐变 + 天蓝底线。
+  - 主按钮 / 危险按钮改为斜切平行四边形渐变（文字保持正体、不裁切焦点框）；次按钮白底蓝描边、悬停淡蓝。
+  - 页面大标题与设置页板块标题前增加蓝青斜向竖条；卡片圆角收紧为 14px、小控件 8px，启动卡片 18px 并带顶部饰条与斜向高光。
+  - 背景新增斜向条纹（`.ba-decor-stripes`）与斜向高光，保留三角网格、双光环、浅色阿罗娜 / 深色白子水印与 3D 翻转加载动画；
+    设置页「晴空 / 夏莱夜色」预览卡同步为斜切按钮与标题蓝条；高对比度隐藏装饰并加强边框，窄屏 / 触摸屏减弱装饰。
+  - 修复旧版 BA 段末尾残留的悬空暗色选择器（会导致浅色标题栏规则失效）。
+- 版本号 `0.8.8-dev3`（带预发布段，不适用于 MSI / MSIX），Android `versionCode` 9894；
+  本机 NSIS 安装包 `HungerCat MineCraft Launcher_0.8.8-dev3_x64-setup.exe`（15,375,906 B / 14.66 MiB，
+  SHA-256 `CBD9D64ED41A0367D91C2554667BE985906E6C7A9322E42B483EDADCDF8DECA9`），暂不同步 CE 版。
+
+## 0.8.8-dev2（BA 主题加载动画翻转两面，2026-12-20）
+
+### 变更
+- **BA 主题加载动画**：阿罗娜 Q 版改为 3D 翻转加载动画——正面为水平镜像的 `avatar2`（微笑），
+  翻到反面显示 `avatar1`（眨眼比心），伴随上下轻浮动；`prefers-reduced-motion` 时停在正面不动。
+- 新增素材 `arona-back.webp`（由 `avatar1.c18ce793.png` 转 WebP，18,534 B），来源与校验值记录在
+  `src/renderer/src/assets/ba/SOURCES.md`；角色版权归 NEXON Games / Yostar 所有，不属 GPL 范围。
+- 版本号 `0.8.8-dev2`（带预发布段，不适用于 MSI / MSIX），Android `versionCode` 9893；
+  本机 NSIS 安装包 `HungerCat MineCraft Launcher_0.8.8-dev2_x64-setup.exe`，暂不同步 CE 版。
+
+## 0.8.8-dev1（BA 主题 / 蔚蓝档案，2026-12-20）
+
+### 新增
+- **BA 主题（蔚蓝档案 / Blue Archive）**：设置 → 外观 → 主题新增「BA 主题（蔚蓝档案）」。
+  - 浅色「晴空」与深色「夏莱夜色」随系统明暗切换；主色与背景由皮肤接管，使用天蓝 / 白 / 深海军蓝配色、
+    圆角白卡片、蓝色胶囊按钮与光环线稿装饰；极简模式下不生效。
+  - 首页启动卡片右下角吉祥物水印：浅色「晴空」为阿罗娜完整立绘，深色「夏莱夜色」为砂狼白子；
+    **加载动画**在 BA 主题下把默认像素猫鱼替换为左右翻转的阿罗娜 Q 版（轻微上下浮动，
+    `prefers-reduced-motion` 时静止）；设置页提供「晴空 / 夏莱夜色」并排预览卡；
+    窄屏 / 触摸屏隐藏角色立绘，高对比度模式下隐藏装饰图。
+  - 主题素材：阿罗娜、砂狼白子与 Q 版阿罗娜，转为 WebP（合计约 208 KB）并记录来源与校验值
+    （`src/renderer/src/assets/ba/SOURCES.md`）。角色图片版权归 **NEXON Games / Yostar** 所有，不属于
+    本项目 GPL-3.0-or-later 授权范围，仅在主题中作装饰使用；版权方要求时会替换或移除。
+
+### 打包
+- 版本号 `0.8.8-dev1`（带预发布段，不适用于 MSI / MSIX），Android `versionCode` 9892。
+- 本机构建 Windows x64 NSIS 安装包，暂不同步 CE 版。
+
 ## 0.8.7（便携版 Java 检测、拖拽导入、TUI 主题与纯命令行，2026-12-19）
 
 正式版。整合 `0.8.7-dev1` 的便携版 Java 自动检测修复、`0.8.7-dev2` 的拖拽导入修复与 `0.8.7-dev3` 的 TUI 主题合并 / 纯命令行模式。

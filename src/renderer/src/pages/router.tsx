@@ -31,6 +31,7 @@ const DownloadsPage = lazy(() => import('./DownloadsPage').then((m) => ({ defaul
 const SettingsPage = lazy(() => import('./SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const FeedbackPage = lazy(() => import('./FeedbackPage').then((m) => ({ default: m.FeedbackPage })))
 const AboutPage = lazy(() => import('./AboutPage').then((m) => ({ default: m.AboutPage })))
+const BaRecruitPage = lazy(() => import('./BaRecruitPage').then((m) => ({ default: m.BaRecruitPage })))
 
 /**
  * 实例管理整页（点「管理」才进入）同样是按需加载。
@@ -111,6 +112,8 @@ export function renderPage(
         return <FeedbackPage />
       case 'about':
         return <AboutPage />
+      case 'ba-recruit':
+        return <BaRecruitPage />
     }
   }
   return withSuspense(view())

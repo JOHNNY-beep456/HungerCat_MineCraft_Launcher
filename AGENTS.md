@@ -10,9 +10,9 @@
 | 项 | 值 |
 | --- | --- |
 | 技术栈 | 主产品为 Tauri v2 + Rust + React/TypeScript；**Electron 版已归档到 `HCMCL_old/`（2026-11-14），不再随根构建**，仅作对照；Lite 为独立产品 |
-| 样式 | **单文件** `src/renderer/src/index.css`（4000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
+| 样式 | **单文件** `src/renderer/src/index.css`（8000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
 | 服务端 | PHP，位于 `server/`，**gitignore，不入库**，手动部署 |
-| 当前版本 | 以 `package.json` 为准；当前 `0.8.7`（Android versionCode 9891），批次进度及验证时间点见 `plan.md` 第 43–86 节 |
+| 当前版本 | 以 `package.json` 为准；当前 `0.8.8`（Android versionCode 9898），批次进度及验证时间点见 `plan.md` 第 43–103 节 |
 | 社区版 | HCMCL CE 在独立仓库 `JOHNNY-beep456/HCMCL-CE`；本地 `HCMCL CE/` 是独立 Git 仓库，父仓库 `.gitignore` 已排除，禁止在父仓库内提交其文件；CE 已合并进原服务端（`server/ce/` 模块、`server/pages/` 页面、`api.php` 的 `/api/v1`、`data.json` 的 `ce` 字段、`server/admin/` 审核标签） |
 
 ```bash
@@ -472,8 +472,12 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
    壁纸仍会盖在皮肤背景上）；
 4. `src/renderer/src/pages/settings/rows.tsx` 的 `SkinThemeRow` 下拉选项；
 5. 三语 `core.json` 的 `settings.row.<id>`；
-6. `src/renderer/src/index.css` 里以 `[data-skin='<id>']` 为作用域的一整段（模板见 `minecraft` / `pcl2` /
+6. `src/renderer/src/index.css` 里以 `[data-skin='<id>']` 为作用域的一整段（模板见 `minecraft` / `ba` /
    `tui` 段）。
+
+**移除皮肤**（如 0.8.8-dev6 移除 `pcl2`）：同时删掉上面 1–6 的登记、拖动条 / 滚动条两处规则，并在
+`storage.rs::decode_state` 把旧快照里的该皮肤名迁移为合理的回落值（不能继续写回非法枚举，否则老配置会被拒），
+再补一条旧配置迁移测试。**不要动账号导入里的 PCL2 来源**（那是账号格式，不是皮肤）。
 
 没有浅色档的皮肤（终端观感的 `tui`）另外登记在 `@shared/settings` 的 `FIXED_DARK_SKINS`：
 `store.tsx` 的 `theme` 判定据此直接走深色，CSS 里就不必逐条对抗浅色规则。
@@ -486,6 +490,47 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
 （`fixed top-12 bottom-0`，保留顶部标签栏以便拖动 / 关闭窗口）：`help` / `/?` 打印命令指南，`gui` 退出回正常的
 TUI 界面，另有 `page` / `versions` / `launch` / `clear`。命令行下的启动复用 `useRuntimeActions().launch`，
 与页面上的「启动」按钮同一条链路。中文落到 `NSimSun`（小字号点阵渲染）。
+
+`ba` 是 **BA 主题（蔚蓝档案）**：浅色「晴空」+ 深色「夏莱夜色」**随系统明暗**，不放进 `FIXED_DARK_SKINS`；
+角色图在 `src/renderer/src/assets/ba/`（含 `SOURCES.md`），版权归 NEXON Games / Yostar，不属 GPL 范围，
+只用于主题装饰；装饰层 `components/BaThemeDecor.tsx` 放在 `.app-background` 内（含三角网格、斜向条纹 `.ba-decor-stripes`、
+斜向光束与双光环），首页吉祥物水印由 `[data-skin='ba'] .launch-controls::after` 提供（浅色阿罗娜 `arona.webp`、
+深色白子 `shiroko.webp`，勿改成 `overflow:hidden` 或把版本选择下拉裁掉），`::before` 则是启动卡片顶部蓝青饰条；
+加载动画在 `components/ui.tsx` 的 `Spinner` 里按 `settings.experimental === 'ba' && mode !== 'minimal'` 用翻转的
+阿罗娜 Q 版替换 `CatFishLoader`：正面 `arona-chibi.webp`（avatar2，水平镜像 `scaleX(-1)`），反面
+`arona-back.webp`（avatar1，`rotateY(180deg)`），3D 翻转卡片用 `backface-visibility: hidden` 只针对这两张加载图
+（不要套到 3D 玩家模型上）。BA 的斜切按钮 / 侧栏斜切选中项 / 标题蓝条 / 设置页蓝条都在 `index.css` 的 BA 段末尾：
+主按钮与危险按钮用 `::before` + `clip-path` 斜切（文字保持正体、不裁切焦点框），侧栏选中项对 `.mica` 加 `clip-path`
+并强制白字；通用 `.glass::before/::after` 隐藏规则必须排在 `.launch-controls` 的饰条 / 水印规则之前，别把水印隐藏了。
+`mac`（液态玻璃）与 `frosted`（模糊玻璃）在 `pages/settings/rows.tsx` 的主题下拉里已 `disabled: true` 置灰不可选
+（`Select` 禁用项悬停也不高亮）；类型枚举、Rust 校验与旧配置仍保留，不要删除或回改，否则已有配置会被拒绝。
+
+**BA 招募彩蛋（0.8.8-dev4）**：
+
+- 入口在 `pages/settings/UpdateSection.tsx`：仅 `experimental === 'ba' && mode !== 'minimal'` 时版本号 `.chip` 渲染成带
+  `data-ba-egg="version"` 的按钮，2 秒内连续点击 7 次调用 `requestNavigate('ba-recruit')`；`Sidebar.tsx` 的 `PageId`
+  增加了 `'ba-recruit'` 但**故意不放进 `NAV`**，`router.tsx` 用 `React.lazy` 指向 `BaRecruitPage`（保持主包体积）。
+- 页面与数据在 `pages/BaRecruitPage.tsx` + `pages/ba-recruit/`：
+  - `data.ts` 是 18 名学生的本地名册（蓝 / 金 / 彩各 6，概率彩 3% / 金 18.5% / 蓝 78.5%，十连保底金+）与抽取逻辑；
+    `portraits.ts` 静态导入 `assets/ba/portraits/*.webp`（白子复用 `assets/ba/shiroko.webp`），立绘来源 / 校验在 `SOURCES.md`。
+    新增或替换学生时要同时改三语 `name/meta/desc`、立绘文件与 `SOURCES.md`。
+  - `SignatureDialog.tsx` 是必须完成的签名板（Pointer Events + Canvas，未签不能确认）；**不要绕过签名直接抽取**。
+  - `resources.ts` 通过 `window.api.mods.search('', kind, undefined, undefined, undefined, offset, 'all')` 真实查询
+    **Modrinth / CurseForge**（蓝=resourcepack / 金=mod / 彩=modpack），先取第一页确定 `totalHits`，再随机翻页并随机挑选，
+    过滤 `downloadable === false`；失败 / 空结果抛 `RecruitResourceError`，由页面提示重试且**不写入任何本地伪造资源**。
+    不要为了离线可用改回本地写死名单；`sourceNote` 已向用户说明 CurseForge 需配置 API Key。
+  - `storage.ts` 用 `localStorage` 键 `hcmcl.baRecruit.v1` 保存学生收藏（次数、时间、资源快照数组）、最近一次签名与最近 10 抽结果，
+    以及 `history: RecruitHistoryEntry[]`（`id / at / count: 1 | 10 / signature / results`，旧→新追加，最多 `MAX_HISTORY_ENTRIES = 30` 条，
+    整份状态超过 `MAX_HISTORY_STATE_CHARS = 3_000_000` 字符时从最旧条目丢弃）。读取时按 `Student` 与资源类型白名单校验，
+    缺资源的旧记录直接忽略；**没有 `history` 字段的旧快照**会用 `lastResults / lastSignature / lastResultsAt` 自动补 1 条历史，
+    但显式 `history: []` 表示用户已清空，不能再被迁移逻辑复活。历史只在签名成功 + 资源真实抽取成功后由 `applyRecruitResults()` 追加，
+    `clearRecruitHistory()` 只清历史（保留学生与最近结果）；`emptyRecruitState()` 清空全部。刷新后「我的学生」与「历史招募」仍显示立绘与真实资源。
+  - 页面顶部第三个页签「历史招募」（`RecruitHistoryView` + `HistorySessionCard`）倒序展示、每页 10 条可「加载更多」；
+    结果卡与当前招募结果共用 `RecruitResultCard`（历史里可展开资源简介与原页链接）；签名缩略图点击弹出放大预览（Esc / 遮罩 / 关闭按钮），
+    清空历史需二次确认。回归测试：`scripts/test-ba-recruit-history.mjs`（esbuild 打包真实 `storage.ts` 在 Node 内存 localStorage 上测迁移 / 校验 / 上限 /
+    预算裁剪 / 清空，加 UI 三语 CSS 源码断言）。
+- i18n 在 `locales/{zh-CN,zh-TW,en}/ba.json`，`test-i18n.mjs` 会检查静态引用；学生 / 资源数据为动态键，改动时三语同步手查。
+- **先签名后揭晓（不要回退）**：签名前主界面只显示蓝 / 金 / 彩三档 `.ba-mystery-card` 卡背，签名弹窗只显示 `.ba-signature-veil` 卡背（**不得**放任何学生立绘）；只有签名确认后，加载遮罩 `.ba-fetching-student`、结果卡 `.ba-result-portrait` 与「我的学生」`.ba-student-portrait` 才展示学生立绘。
 
 ### 4.5 资源更新是「按类型分栏 + 串行应用」
 
@@ -657,8 +702,8 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 **现象**：实例名很长（如 `1.21.8-Forge_58.10.0-Optifine_J6_pre16`）时，版本下拉与右侧「管理」
 互相挤，按钮被压成两行「管 / 理」。
 
-**根因**：布局规则只写在 `[data-skin='pcl2']` 作用域里 —— 换个皮肤（默认 glass）就没有任何约束，
-看起来像「只修好了一个皮肤」。现在规则是**全局**的（`index.css` 第 4619–4631 行）：
+**根因**：布局规则只写在单一皮肤作用域里（当时是 `[data-skin='pcl2']`，该皮肤已在 0.8.8-dev6 移除）——
+换个皮肤（默认 glass）就没有任何约束，看起来像「只修好了一个皮肤」。现在规则是**全局**的（`index.css` 第 4560 行附近）：
 `.launch-version-row { flex-wrap: wrap }`、`-summary` / `-actions { flex: 1 1 auto; min-width: 0 }`、
 `-actions > .btn { flex-shrink: 0; white-space: nowrap }`，只写 flex 布局、不碰皮肤令牌。
 **不要**把它复制回某个 `[data-skin]` 块，也不要用 `flex: 0 0 100%` 强制换行 —— 宽面板会变两行。
@@ -666,7 +711,8 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 
 这条目前**没有源码级回归断言**（记录在 `plan.md` §68），改这块时按 360 / 600 px 两档手动核对。
 2026-11-30 已在浏览器里量过 pcl2 / glass × 360 / 300 px：四种组合「管理」按钮均 32px 高、
-文字单行，版本名出省略号，面板 `scrollWidth == clientWidth`（无横向溢出）。
+文字单行，版本名出省略号，面板 `scrollWidth == clientWidth`（无横向溢出）。pcl2 皮肤虽已移除，
+全局规则对 glass / minecraft 等所有现存皮肤同样有效。
 
 ### 4.11 启动骨架至少显示 0.5 秒
 
@@ -795,6 +841,58 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
   授权（窗口代际、元数据绑定、4096 上限一致）。主窗口 capability 只有 `allow-listen/unlisten`，
   前端无法伪造该事件扩大授权；不要把授权改成由前端 IPC 传路径。
 
+### 4.17 拖动条与滚动条：所有主题必须一起换肤（0.8.8-dev5）
+
+**现象**：同一套主题下，按钮 / 卡片都换了皮，但滑杆仍是浏览器默认灰条、首页内存条换主题后还停在旧颜色，
+滚动条只有默认灰色圆角条或露出系统滚动条——看起来像「只做好了一个控件 / 一个皮肤」。
+
+**做法**：
+- **原生 range 只认 `.hc-range` + `--hc-range-fill`**：设置页 HUD 透明度、联机设置音量 / 各滑杆等
+  所有 `input[type=range]` 都必须带 `hc-range` 类，并用 `components/ui.tsx` 的
+  `rangeStyle(value, min, max)` 行内写入已填充百分比 `--hc-range-fill`（自动夹到 0..100）。
+  不要再写裸 range（浏览器默认样式）或只靠 `accent-color`。联机设置保留 `mp-range` 兼容类即可，
+  该类的旧样式已并入 `.hc-range` 基础段。
+- **首页内存分配条**：`pages/HomePage.tsx` 的 `role="slider"` 必须保持
+  `.mem-bar` + `.mem-bar-track` / `.mem-bar-used` / `.mem-bar-reserved` / `.mem-bar-thumb` 结构，
+  滑块位置取 `usedPct + reservedPct`（夹到 1%..99%，避免贴边被裁）；`mem-bar-thumb` 设
+  `pointer-events: none`，只做视觉分界，拖动仍由根节点统一处理。**不要在 JSX 里写内联 background /
+  transition**：`color-mix()` 无法在过渡中插值，切皮肤后颜色会卡在旧值。
+- **样式集中在 `index.css` 末尾的「拖动条」与「滚动条」两段**：基础 `.hc-range` / `.mem-bar` 只提供
+  默认玻璃皮肤令牌，11 套皮肤（glass 含 `[data-frosted='on']`、mica、mac、material 含
+  `[data-material='expressive']`、github、winui3、winui2、minecraft、tui、ba、win10）分别用
+  `[data-skin='...'] input[type='range'].hc-range` / `[data-skin='...'] .mem-bar` 覆写
+  `--hc-range-*` / `--mem-*` 变量或轨道 / 滑块形状；极简模式由 `[data-skin][data-mode='minimal']`
+  统一扁平化。新增皮肤时必须同时补这两组规则和滚动条规则，`scripts/test-theme-sliders.mjs` 会检查。
+- **滚动条同样属于「可拖动条」**：所有皮肤的 `::-webkit-scrollbar` / `-track` / `-thumb`（含 `:hover`、
+  `:active`）统一写在文件末尾的「滚动条 · 按主题样式」段，**不要再在各皮肤段落里分散维护**；新皮肤
+  漏规则会退回全局默认样式。BA 招募页资源切换条的横向滚动条用高特异性选择器
+  `[data-skin='ba'] .ba-student-resource-tabs::-webkit-scrollbar*` 单独覆写。
+- **不要写 `scrollbar-width: thin`**：Chromium / WebView2 一旦读到非 `auto` 的 scrollbar-width，
+  会忽略 `::-webkit-scrollbar` 并退回系统灰色滚动条（要隐藏用 `.no-scrollbar` 的 `none`）。
+- 回归测试：`node scripts/test-theme-sliders.mjs`（同时检查五处版本号一致与 PCL2 主题已移除）。
+
+### 4.18 我的世界（Java 版）主题：黑边倒角 + 物品栏槽位 + 深色泥土背景（0.8.8-dev6）
+
+**定位**：不再是「基岩版库存灰」，而是 **Minecraft Java Edition** 的 GUI 语言：
+- 面板 / 按钮：`2px` 黑色外框 + `inset 2px 2px 0 light / inset -2px -2px 0 dark` 的像素倒角
+  （`box-shadow` 画倒角，`border` 留给黑边；按钮按下时倒角翻面并 `translateY(1px)`）。
+- 物品栏槽位：`.input` / `.mica-well` 用 `#8b8b8b` 槽位底、左上 `#373737` / 右下 `#ffffff` 的
+  反向倒角（深色档用 `--mc-slot*` 令牌反转），输入框文字用 `--mc-slot-text`，不要沿用面板深灰导致
+  对比度不足。分段选中态 `.mica` 是凸起的 Java 按钮。
+- 背景：浅色档是白色羊毛纹理 `white_wool.png`，深色档是深板岩纹理 `deepslate.png`（均取自
+  `InventivetalentDev/minecraft-assets` 的 Java 1.20.4 客户端资源，16×16 PNG 平铺放大为 64px 并
+  `image-rendering: pixelated`，CSS 通过 `./assets/minecraft/...` 引用、Vite 自动打包）。
+  浅色白羊毛上背景文字用深色（`.app-body` 默认深色令牌）；只有深色档深板岩才把 `.app-body` 改成白色文字并给
+  `main h1.display:not(.glass *)` 加硬投影。进入 `.glass*` / `.app-sidebar` / `.app-topnav` 后恢复面板文字令牌并显式
+  `color: var(--mc-text)`。**改这块时别只改根令牌**：自定义属性不会自动重算已继承的 `color`，面板必须显式重设 `color`。
+- 字体：内置方舟像素字体 `ark-pixel-12px-proportional-zh_hans.woff2`（Ark Pixel Font `2026.11.10`，SIL OFL-1.1），
+  通过 `@font-face { font-family: 'HCMCL Ark Pixel'; ... }` 注册，Minecraft 皮肤的 body / input / button / select / textarea
+  统一使用它，并设 `font-synthesis: none` 关闭人工加粗、`-webkit-font-smoothing: none` 保持像素硬边。它同时覆盖拉丁与中文点阵，
+  不会再出现中英混排裂成两款字体；未覆盖生僻字回退系统 UI 字体栈。不要再改回纯系统字体，也不要删 `OFL.txt`；
+  纹理与字体的来源 URL、SHA-256 与版权说明在 `src/renderer/src/assets/minecraft/SOURCES.md`（纹理属 Mojang / Microsoft，不属 GPL）。
+- 也**不要**把 `#root *` 的全直角重置去掉（全部件圆角归零是 Java 皮肤约定）。
+- 拖动条与滚动条同样走 Java 按钮语言：黑边凹槽轨道 + 草方块绿进度 + 凸起灰色手柄。
+
 ---
 
 ## 5. 主进程 / Electron 陷阱（代码已归档至 `HCMCL_old/`，仅供对照）
@@ -860,7 +958,8 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
    - `ce.users` 每行 `{ id, login(打码邮箱), display_name, email }`；对外只展示 `display_name`
      （取 manifest `author.name`），任何接口都不得返回完整邮箱。
    **线上是 Nginx**：`.htaccess` 不生效，`/api/v1` 路由（其余页面交给 `index.php`）以及
-   `data.json` / `scripts/` / `feedback/` / `uploads/ce-plugins/` 的访问保护
+   `data.json` / `config.php` / `server.zip` / `.hc-security/` / `scripts/` / `feedback/` /
+   `uploads/ce-plugins/` 与内部目录（`lib/`、`api/`、`ce/`、`pages/`）的访问保护
    必须由 `server/nginx-ce.conf`（宝塔伪静态）声明；改路由时两份同时改。
    **地址在 2026-11 改过**：页面为 `/`、`/changelog`、`/homepages`、`/homepages/docs`、
    `/plugins`、`/developers`、`/docs`、`/docs/<slug>`、`/submit`、`/admin`；旧 `.php` 地址由同名
@@ -933,6 +1032,24 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
     `1. 2. 3.` 画进左侧 28px 留白，正好与圆点重叠、露出半截数字（用户截图报过）。
     `components.css` 的 `.timeline` 已写 `list-style: none`；条目的 `timeline-in` 与最新版圆点的
     `timeline-dot` 呼吸光晕正常播放。新增同类列表别忘 `list-style: none`。
+11. **管理后台安全基线（2026-12-20，勿回退）**：
+    - 管理会话在 `lib/admin-auth.php`：**仅 HttpOnly + SameSite=Strict（HTTPS 时 Secure）Cookie** 承载，
+      服务端只存 token/CSRF 的 SHA-256；所有管理 POST 需 `X-CSRF-Token`（Cookie 与请求头一致且匹配会话 `csrfHash`）。
+      密码只在 `admin_login`（POST，`X-Admin-Password` 或 POST `password`）校验；**不再接受**
+      `X-Admin-Token` / `atoken` / GET `password`；`admin_login` / `admin_logout` 在 `api/admin.php` 鉴权前单独路由，
+      其余 `admin_*` 只允许 POST。会话最长 12h / 记住设备 30 天 / 最多 20 个，旧 `expiresAt=0` 永久会话按 createdAt+30 天收敛。
+    - 登录失败按 IP 指数退避锁定（`lib/security.php`，`.hc-security/throttle.json`），写操作与管理认证事件写
+      `.hc-security/admin-audit.log`（JSONL，5MB 轮转；绝不写密码/明文令牌）。`.hc-security/` 必须可写——不可写时
+      **失败关闭**（503）；部署必须像 `data.json` 一样拒绝 Web 访问（Nginx/Apache 配置已声明）。
+    - 后台静态页启用严格 CSP（`script-src 'self'`）：`admin/index.html` **禁止内联 `<script>` / `onclick` / `onchange`**；
+      主题初始化在外部 `admin/theme-init.js`，交互通过 `data-act` 在 `app.js` 末尾事件委托绑定。改 `admin/` JS/CSS 同步升
+      `?v=YYYYMMDD`。CSP 元标签与 HTTP 头（`nginx-ce.conf` / `admin/.htaccess` / `hc_security_headers_admin()`）保持一致。
+    - 响应头与 CORS：`hc_json` 下发 `nosniff` / `X-Frame-Options: DENY` / `Referrer-Policy: no-referrer` / API CSP，
+      **默认不再下发 `Access-Control-Allow-Origin: *`**；确需跨域时在 config.php 定义 `HC_CORS_ORIGINS` 精确白名单。
+      后台 HTTPS 由 `hc_security_is_https()` 判定；反向代理未传 `HTTPS=on` 时在 config.php 设 `HC_TRUST_PROXY_HEADERS=true`
+      并配置 `HC_TRUSTED_PROXIES`（默认不信任任何转发头）。
+    - `server.zip` 可能包含完整源码与凭据：**禁止随站点部署**（配置已拒绝访问），并从线上根目录删除；如曾暴露需轮换
+      管理员密码、SMTP 密码、GitHub Token / Webhook Secret 与 S3 密钥。
 
 ---
 
@@ -1015,6 +1132,40 @@ Tauri / SDL 已有部分隔离原生场景记录，只能证明对应平台与�
 - Java 自动安装（`java:install`）只写数据根：安装根是数据根下的 `java/`（便携版 `exe/HCMCL/java`，普通版 `AppData/<app>/java`），**不依赖当前游戏目录**；因此 `lib.rs` 在 `operation_game_dir` 之前就分派该 channel，弹窗点下即失败的多是元数据阶段。`javaRootAbs` 与 `portable` / `gameDirAbs` 一样是只读派生物，禁止从 `settings:set` 写入或落盘；改数据根会连带改变它，写断言时别把它当成持久化字段。检测侧 `runtime::java_scan_roots` 先扫数据根 `java/` 再扫各游戏目录 `java/`（兼容旧的 `<gameDir>/java` 安装）。下载链路的约束：**不设全局总超时**（只有单候选 `PACKAGE_ATTEMPT_SECS` + 分块停滞超时），官方失败后才按 `JAVA_MIRROR_PREFIXES` 前缀走镜像，镜像只加速、完整性仍以 Adoptium 官方 SHA-256 与大小为准，不能为了「能下」放宽摘要校验或扩大重定向域白名单。元数据与归档缓存都在数据根 `.hcmcl-cache/java/`：元数据接口不可达时回退上次成功缓存，归档校验通过即复用。错误必须带阶段前缀（元数据 / 下载 / 校验 / 解压 / 探测 / 发布 / 保存），否则前端只把它写进启动日志，用户看到的仍是「任务一闪而过」。32 位 Windows 走 Temurin x86（`target_platform` 的 `x86` 分支与 `binary.rs` 的 PE `0x14c`），是否有对应主版本以 Adoptium 元数据为准。
 
 ---
+
+## HCMCL CLI（npm 包 hcmcl-cli，纯 TUI）
+
+- 目录 `HCMCL CLI/`：Rust + ratatui + crossterm 的纯终端启动器，**无 Tauri / WebView**，不加入根 npm workspace，
+  不影响根 `src/` 与 `src-tauri/` 的 Tauri 构建；它有自己的 `.gitignore`（`target/`、`dist-npm/`）。
+- 版本 `0.1.3`（2026-12-20 发布）与主仓库版本相互独立；npm 主包 `hcmcl-cli` 通过 `optionalDependencies` 依赖六个平台包
+  `hcmcl-cli-<windows|linux|darwin>-<x64|arm64>`（Windows 平台包用 `windows`，`win32` 名称会被 npm 垃圾包检测拒绝），
+  `bin/hcmcl.js` 按 `process.platform/arch` 解析并 spawn 原生二进制。
+- **不包含启动器自动更新**：不要给 CLI 加 update 通道 / 自动检查逻辑；升级仅通过 npm 重装。
+- 数据根默认独立（Windows `%APPDATA%\hcmcl-cli` 等），状态文件 `cli-state.json`；`--data-dir` 可指向桌面版数据目录
+  首次导入 `storage-state.json` 的 settings 安全子集（只读，不覆盖桌面文件）；凭据放系统 keyring（Linux 使用 `linux-native`）。
+- 已实现（0.1.3）：离线 / 微软设备码 / Yggdrasil 登录与过期自动刷新、版本清单（官方 / BMCLAPI）、原版安装（客户端 / 库 / natives / 资源/日志配置）、
+  Fabric / Forge / NeoForge 安装、Java 自动检测与 Adoptium 自动安装、启动与日志 / 进程树停止、Modrinth 搜索安装与更新检查、
+  `.mrpack` 导入导出与按源更新、内容页启停/删除、账号导入（HMCL/官方/PCL2 JSON、Modrinth `app.db`）、公告/反馈、重定向确认、
+  局域网 UDP 联机房间/聊天。未迁移的桌面功能与差异见 `HCMCL CLI/README.md`，报告时不要宣称完全等价。
+- **启动/加载器/Java 的坑（0.1.3 修复）**：
+  - 现代版本（1.20.1 / 1.21.x）的原生库是 `natives-windows[-x86|-arm64]` 这类分类器库，规则里只有 `os.name` 没有 arch；
+    `select_libraries` 必须按架构筛掉其它分类器，`native_extract` 必须提取这些分类器库（旧实现只认 `natives` 字段 → natives 目录为空 → 游戏退出码 1）。
+  - 合并继承链时库要按 `group:artifact:classifier` 去重且**子版本覆盖父版本**（Fabric 的 ASM 更新版本要覆盖原版旧版本），否则类路径冲突。
+  - `mainClass == cpw.mods.bootstraplauncher.BootstrapLauncher`（Forge/NeoForge 1.17+）时**不要把原版 client jar 放进 `-cp`**，
+    BootstrapLauncher 会自己定位打补丁后的 `minecraft` 模块；否则 `java.lang.module.ResolutionException: Module minecraft contains package ...` 退出码 1。
+  - Forge / NeoForge 官方安装器运行前 `game_dir/launcher_profiles.json` 必须存在（否则 `There is no minecraft launcher profile` 失败），
+    内容最小为 `{"profiles":{},"selectedProfile":"","clientToken":"","authenticationDatabase":{},"selectedUser":{}}`。
+  - Java 检测必须递归扫描数据根 `java/` 与游戏目录 `java/`、`JAVA_HOME` / `PATH` / 系统 Java 目录；兼容规则：`major == required` 或
+    `required >= 16 && major > required`；缺失兼容 Java 时自动下载 Adoptium JRE，自动安装的 Java **不能**回写固定 `javaPath`。
+    Adoptium GitHub 链接优先走镜像前缀（`ghfast.top` / `gh-proxy.com`）再直连，缓存先校验 SHA-256。
+  - 启动参数需兜底补齐 `-cp` / `-Djava.library.path`、日志配置、`auth_session`（离线为 `0`），Fabric 的 `-DFabricMcEmu=` 要去掉首尾空格。
+- 发布流程：`cargo test`、`cargo build --release`；版本号需同步 `Cargo.toml` / `Cargo.lock` / `package.json` 与六个 `optionalDependencies`；
+  `node scripts/package-npm.mjs --stage <target> <binary>` 生成 `dist-npm/`（Windows 目录为 `hcmcl-cli-windows-x64` 等）；
+  **先发布六个平台包，再发布主包 `hcmcl-cli`**，且必须进入各包目录执行 `npm publish --access public`（不能传相对目录名）。
+  跨平台二进制由 `.github/workflows/publish-hcmcl-cli.yml` 在 GitHub Actions 构建（本机只有 Windows 工具链）。
+- 工作流注意：`workflow_dispatch` 仅当 workflow 在默认分支存在时可用；临时分支可用 `cli-v*` 标签触发构建。
+  macOS arm64 不能指定 `macos-14`（无 arm64 runner），统一用 `macos-15-intel` 交叉编译；Windows arm64 需要
+  `ilammy/msvc-dev-cmd` 的 `amd64_arm64` 环境与 LLVM clang。
 
 ## HCMCL Lite（独立产品，Windows 单平台）
 

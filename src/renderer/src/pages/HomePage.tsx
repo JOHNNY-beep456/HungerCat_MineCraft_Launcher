@@ -374,10 +374,11 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
                 WinUI 2 / 我的世界这几套皮肤**自带主题色**（它们的 --fill-primary 指向自己的
                 品牌色），直接用用户设定的色值会让这条进度条与界面其余蓝色控件脱节。
 
-                这条本身就是调节控件，且**只认拖动**：按下时记下起点与当时的预留值，
+                这条本身是调节控件，且**只认拖动**：按下时记下起点与当时的预留值，
                 移动时按位移换算增量 —— 而不是原生 range 那种「点哪跳哪」。这样点一下
                 不会误改数值，也不会因为想点把手而把值甩到另一头。
-                没有把手，边界靠「已用段 / 预留段」两种情况色的分界来读。 */}
+                把手只是已用段 / 预留段分界的视觉提示（各主题有独立造型），
+                不参与命中测试（pointer-events:none）。 */}
             <div className="mb-3">
               <div
                 role="slider"
@@ -394,31 +395,18 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
                 onKeyDown={onBarKeyDown}
                 className="mem-bar relative h-6 cursor-ew-resize select-none touch-none"
               >
-                <div
-                  className="pointer-events-none absolute inset-x-0 top-1/2 h-3 -translate-y-1/2 overflow-hidden rounded-full"
-                  style={{ background: 'color-mix(in srgb, var(--fill-primary) 12%, transparent)' }}
-                >
+                <div className="mem-bar-track" aria-hidden="true">
+                  <div className="mem-bar-used" style={{ width: `${usedPct}%` }} />
                   <div
-                    className="absolute left-0 top-0 h-full"
-                    style={{
-                      width: `${usedPct}%`,
-                      background: 'color-mix(in srgb, var(--fill-primary) 85%, transparent)',
-                      /* 只过渡 width / left。写 transition-all 会连同 background 一起过渡，
-                         而 Chromium 无法在 color-mix() 之间插值，切换皮肤后填充色会卡在
-                         上一次的插值结果上（表现为「换主题了但这条还是旧主题色」）。 */
-                      transition: 'width 150ms, left 150ms'
-                    }}
-                  />
-                  <div
-                    className="absolute top-0 h-full"
-                    style={{
-                      left: `${usedPct}%`,
-                      width: `${reservedPct}%`,
-                      background: 'color-mix(in srgb, var(--fill-primary) 42%, transparent)',
-                      transition: 'width 150ms, left 150ms'
-                    }}
+                    className="mem-bar-reserved"
+                    style={{ left: `${usedPct}%`, width: `${reservedPct}%` }}
                   />
                 </div>
+                <span
+                  className="mem-bar-thumb"
+                  aria-hidden="true"
+                  style={{ left: `${Math.min(99, Math.max(1, usedPct + reservedPct))}%` }}
+                />
               </div>
 
               {memInfo && (

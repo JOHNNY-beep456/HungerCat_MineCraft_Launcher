@@ -16,6 +16,8 @@ export type PageId =
   | 'settings'
   | 'feedback'
   | 'about'
+  /** BA 主题彩蛋页：不在 NAV 中露出，仅由设置页版本号连点 7 次跳转。 */
+  | 'ba-recruit'
 
 /** 侧栏条目；实验性 Win10 桌面也用它生成桌面图标与开始菜单。
  *  label 仅作兜底，界面显示统一走 `t(\`nav.${id}\`)`。 */

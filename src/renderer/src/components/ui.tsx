@@ -13,6 +13,8 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { marked } from 'marked'
 import defaultAvatar from '../assets/stevE.jpg'
+import aronaChibi from '../assets/ba/arona-chibi.webp'
+import aronaBack from '../assets/ba/arona-back.webp'
 import { useApp } from '../store'
 
 /* ------------------------------------------------------------------ */
@@ -275,6 +277,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   )
 })
 
+/** 原生滑块（input.hc-range）的已填充百分比，由各主题 CSS 读取 --hc-range-fill 绘制轨道。 */
+export function rangeStyle(value: number, min: number, max: number): CSSProperties {
+  const span = max - min
+  const pct = span > 0 ? Math.max(0, Math.min(100, ((value - min) / span) * 100)) : 0
+  return { '--hc-range-fill': `${pct.toFixed(2)}%` } as unknown as CSSProperties
+}
+
 /* ------------------------------------------------------------------ */
 /* Progress bar                                                        */
 /* ------------------------------------------------------------------ */
@@ -369,10 +378,22 @@ export function CatFishLoader({ size = 26, className = '' }: { size?: number; cl
 }
 
 export function Spinner({ size = 20, className = '' }: { size?: number; className?: string }): JSX.Element {
-  const { t } = useApp()
+  const { t, settings } = useApp()
+  // BA 主题：用翻转的阿罗娜 Q 版代替默认猫鱼加载动画（正面 avatar2 镜像，翻到反面显示 avatar1）。
+  const baLoader = settings.experimental === 'ba' && settings.mode !== 'minimal'
+  const baLoaderH = Math.round((size * 334) / 250)
   return (
     <span className={`inline-block align-middle ${className}`} aria-label={t('cmp.spinner.ariaLabel')} role="status">
-      <CatFishLoader size={size} />
+      {baLoader ? (
+        <span className="ba-loader" style={{ width: size, height: baLoaderH }} aria-hidden="true">
+          <span className="ba-loader-flip">
+            <img className="ba-loader-face ba-loader-face--front" src={aronaChibi} alt="" draggable={false} />
+            <img className="ba-loader-face ba-loader-face--back" src={aronaBack} alt="" draggable={false} />
+          </span>
+        </span>
+      ) : (
+        <CatFishLoader size={size} />
+      )}
     </span>
   )
 }
@@ -752,7 +773,7 @@ export function Select({
                         } ${align === 'right' ? 'text-right' : 'text-left'}`}
                         style={{ background: active ? 'var(--fill-secondary)' : 'transparent' }}
                         onMouseEnter={(e) => {
-                          if (!active) e.currentTarget.style.background = 'var(--fill-secondary)'
+                          if (!active && !o.disabled) e.currentTarget.style.background = 'var(--fill-secondary)'
                         }}
                         onMouseLeave={(e) => {
                           if (!active) e.currentTarget.style.background = 'transparent'

@@ -11,11 +11,12 @@ import { createPortal } from 'react-dom'
 import type { AndroidRuntimeEntry, JavaRuntime, LauncherSettings } from '@shared/types'
 import { customBackgroundBlockedBy, customBackgroundCss, skinTakesOver } from '@shared/settings'
 import { useApp } from '../../store'
-import { Button, Checkbox, Icon, Segmented, Select, Switch } from '../../components/ui'
+import { Button, Checkbox, Icon, Segmented, Select, Switch, rangeStyle } from '../../components/ui'
 import { dataUrlToBlobUrl } from '../../wallpaper'
 import { LOCALES } from '../../i18n'
 import { Row } from './parts'
 import { GithubSkinPreview } from './GithubSkinPreview'
+import { BaSkinPreview } from './BaSkinPreview'
 
 /* ================================================================== */
 /* 外观：强调色 / 背景 / 壁纸                                          */
@@ -68,7 +69,7 @@ function LockedWrap({ locked, children }: { locked: boolean; children: ReactNode
 
 function AccentRow(): JSX.Element {
   const { settings, updateSettings, t } = useApp()
-  // 自带主色的皮肤（github / minecraft / winui2 / winui3 / pcl2 / tui / cli）会覆盖 --fill-primary
+  // 自带主色的皮肤（github / minecraft / winui2 / winui3 / tui）会覆盖 --fill-primary
   const locked = skinTakesOver(settings).accent
   return (
     <Row label={t('settings.row.accent')} desc={locked ? t('settings.skin.locked') : undefined}>
@@ -96,7 +97,7 @@ function AccentRow(): JSX.Element {
 
 function BackgroundRow(): JSX.Element {
   const { settings, updateSettings, theme, t } = useApp()
-  // 固定/隐藏整窗背景的皮肤（github / material / minecraft / winui2 / winui3 / pcl2 / tui / cli / win10）
+  // 固定/隐藏整窗背景的皮肤（github / material / minecraft / winui2 / winui3 / tui / win10）
   const locked = skinTakesOver(settings).background
   return (
     <Row
@@ -524,10 +525,12 @@ function HudOpacityRow({
       <div className="flex items-center gap-3">
         <input
           type="range"
+          className="hc-range w-40"
           min={0.2}
           max={1}
           step={0.05}
           value={value}
+          style={rangeStyle(value, 0.2, 1)}
           onChange={(e) => onChange(Number(e.target.value))}
         />
         <span className="caption w-10 text-right">{Math.round(value * 100)}%</span>
@@ -739,18 +742,21 @@ function SkinThemeRow(): JSX.Element {
           options={[
             { value: 'off', label: t('settings.skin.flat') },
             { value: 'mica', label: t('settings.row.mica') },
-            { value: 'mac', label: t('settings.row.mac') },
-            { value: 'frosted', label: t('settings.row.frosted') },
+            // 液态玻璃 / 模糊玻璃暂不可选：在主题列表中置灰，避免用户误选。
+            { value: 'mac', label: t('settings.row.mac'), disabled: true },
+            { value: 'frosted', label: t('settings.row.frosted'), disabled: true },
             { value: 'material', label: t('settings.row.material') },
             { value: 'github', label: t('settings.row.github') },
             { value: 'winui3', label: t('settings.row.winui3') },
             { value: 'winui2', label: t('settings.row.winui2') },
             { value: 'minecraft', label: t('settings.row.minecraft') },
-            { value: 'pcl2', label: t('settings.row.pcl2') },
+            { value: 'ba', label: t('settings.row.ba') },
             { value: 'tui', label: t('settings.row.tui') },
           ]}
         />
       </Row>
+      {/* BA 主题：并排预览「晴空 / 夏莱夜色」，只有选中 BA 皮肤时才出现。 */}
+      {!flatMode && settings.experimental === 'ba' && <BaSkinPreview />}
       {/* Material Design 3 的风格类型：只有启用 M3 皮肤时才出现（极简下不生效，隐藏）。 */}
       {!flatMode && settings.experimental === 'material' && (
         <>

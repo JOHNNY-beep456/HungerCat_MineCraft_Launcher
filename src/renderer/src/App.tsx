@@ -18,6 +18,7 @@ import { SecurityEngineNotice } from './components/SecurityEngineNotice'
 import { CursorGlow } from './components/CursorGlow'
 import { TerminalDock } from './components/TerminalDock'
 import { CommandConsole } from './components/CommandConsole'
+import { BaThemeDecor } from './components/BaThemeDecor'
 import { DownloadOrb } from './components/DownloadOrb'
 import { MultiplayerSession } from './components/MultiplayerSession'
 import { AiToolPrompt } from './components/AiToolPrompt'
@@ -246,6 +247,7 @@ function Shell(): JSX.Element {
                   <div className="blob blob-3" />
                 </>
               )}
+              {!minimal && settings.experimental === 'ba' && <BaThemeDecor home={page === 'home'} />}
             </div>
 
             {/* 自定义标题栏只在桌面渲染：移动端用系统状态栏，不提供最小化 / 关闭等窗口操作。 */}

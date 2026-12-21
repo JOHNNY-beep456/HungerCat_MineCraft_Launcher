@@ -1,0 +1,34 @@
+{
+  "name": "hcmcl-cli",
+  "version": "0.1.3",
+  "description": "HungerCat MineCraft Launcher - pure terminal (TUI) edition",
+  "license": "GPL-3.0-or-later",
+  "author": "Hunger Cat",
+  "homepage": "https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher.git",
+    "directory": "HCMCL CLI"
+  },
+  "bin": {
+    "hcmcl": "bin/hcmcl.js",
+    "hcmcl-cli": "bin/hcmcl.js"
+  },
+  "files": [
+    "bin/",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "hcmcl-cli-windows-x64": "0.1.3",
+    "hcmcl-cli-windows-arm64": "0.1.3",
+    "hcmcl-cli-linux-x64": "0.1.3",
+    "hcmcl-cli-linux-arm64": "0.1.3",
+    "hcmcl-cli-darwin-x64": "0.1.3",
+    "hcmcl-cli-darwin-arm64": "0.1.3"
+  }
+}

@@ -1,0 +1,119 @@
+name: publish-hcmcl-cli
+
+# 构建 HCMCL CLI 的六个桌面平台原生二进制并上传为 artifact。
+# 发布到 npm 可在本地下载 artifact 后手动 npm publish；或在 workflow_dispatch 勾选 publish 且配置 NPM_TOKEN。
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: '是否发布到 npm（需要仓库 Secrets 配置 NPM_TOKEN）'
+        type: boolean
+        required: false
+        default: false
+  push:
+    tags:
+      - 'cli-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            target: win32-x64
+            exe: hcmcl-cli.exe
+            msvc: x64
+          - os: windows-latest
+            rust_target: aarch64-pc-windows-msvc
+            target: win32-arm64
+            exe: hcmcl-cli.exe
+            msvc: amd64_arm64
+          - os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            target: linux-x64
+            exe: hcmcl-cli
+          - os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            target: linux-arm64
+            exe: hcmcl-cli
+          - os: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            target: darwin-x64
+            exe: hcmcl-cli
+          - os: macos-15-intel
+            rust_target: aarch64-apple-darwin
+            target: darwin-arm64
+            exe: hcmcl-cli
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: startsWith(matrix.os, 'windows')
+        with:
+          arch: ${{ matrix.msvc }}
+
+      - name: Install clang for Windows arm64 ring build
+        if: matrix.target == 'win32-arm64'
+        shell: pwsh
+        run: |
+          if (Test-Path 'C:\Program Files\LLVM\bin') { 'C:\Program Files\LLVM\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build release binary
+        run: cargo build --release --manifest-path "HCMCL CLI/Cargo.toml" --target "${{ matrix.rust_target }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hcmcl-cli-${{ matrix.target }}
+          path: HCMCL CLI/target/${{ matrix.rust_target }}/release/${{ matrix.exe }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish to npm
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Stage packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in win32-x64 win32-arm64 linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+            exe="hcmcl-cli"
+            [ "$target" = "win32-x64" ] || [ "$target" = "win32-arm64" ] && exe="hcmcl-cli.exe"
+            src="artifacts/hcmcl-cli-$target/$exe"
+            node "HCMCL CLI/scripts/package-npm.mjs" --stage "$target" "$src"
+          done
+      - name: Publish platform packages then main package
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          for target in win32-x64 win32-arm64 linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+            case "$target" in
+              win32-*) dir="hcmcl-cli-windows-${target#win32-}" ;;
+              *) dir="hcmcl-cli-$target" ;;
+            esac
+            (cd "HCMCL CLI/dist-npm/$dir" && npm publish --access public)
+          done
+          (cd "HCMCL CLI/dist-npm/hcmcl-cli" && npm publish --access public)

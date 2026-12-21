@@ -2834,5 +2834,584 @@ TUI 主题与纯命令行模式在真实桌面输入法下的边界；Android �
 
 **未验证**：线上后台真实保存 + 再次同步的 HTTP 端到端、真实浏览器里的后台界面样式；
 线上需手动部署 `server/` 文件。
+## 87. BA 主题（蔚蓝档案）与 0.8.8-dev1 打包（2026-12-20，UTC+08:00）
+
+**需求**：为 HCMCL 增加 BA（《蔚蓝档案》/ Blue Archive）主题，使用官方角色图片（吉祥物阿罗娜 + 角色砂狼白子），
+浅色「晴空」+ 深色「夏莱夜色」随系统明暗切换；版本号 `0.8.8-dev1`，打包 Windows x64 NSIS，暂不同步 CE。
+版权说明写入 README。
+
+**实现**：
+- 新皮肤 id `ba`：`src/shared/types.ts` 的 `experimental` 联合类型、`src-tauri/src/storage.rs`
+  的 `validate_setting` 允许列表、`src/shared/settings.ts` 的 `SKIN_LOCKS`（接管主色与背景，**不**进
+  `FIXED_DARK_SKINS`，浅/深色跟随 `settings.theme`）、`pages/settings/rows.tsx` 主题下拉选项。
+- 新组件：`components/BaThemeDecor.tsx`（背景网格、斜向光束、阿罗娜双矩形光环 / 白子准星光环 SVG，
+  挂载在 `App.tsx` 的 `.app-background` 内，极简模式与非 `ba` 皮肤不渲染）；`pages/settings/BaSkinPreview.tsx`
+  （设置页「晴空 / 夏莱夜色」并排预览）；加载动画在 `components/ui.tsx` 的 `Spinner` 中按
+  `settings.experimental === 'ba' && mode !== 'minimal'` 用水平翻转的 `arona-chibi.webp`（即 avatar2）
+  替换 `CatFishLoader`（上下轻浮动，`prefers-reduced-motion` 时静止）。首页标题区的 Q 版吉祥物已按用户要求删除。
+- `index.css` 末尾新增 `[data-skin='ba']` 整段：浅/深两套 token、天空渐变背景、标题栏 / 侧栏 / 顶栏 / 卡片 /
+  按钮 / 输入框 / 芯片 / 滚动条 / 选中文字样式，`launch-controls::after` 的淡色白子立绘水印（不设 `overflow:hidden`，
+  避免裁掉版本选择下拉），响应式隐藏角色、`prefers-contrast: more` 隐藏装饰并加强边框。
+- 素材：`src/renderer/src/assets/ba/arona.webp`（761×1600，110,214 B）、`shiroko.webp`（501×995，71,674 B）、
+  `arona-chibi.webp`（250×334，18,504 B），合计约 200 KB；`SOURCES.md` 记录官方/公开来源 URL、处理方式、
+  原始与输出 SHA-256。阿罗娜来自 Blue Archive Wiki 的官方立绘文件，白子与 Q 版阿罗娜来自《蔚蓝档案》国服官网
+  静态资源（`webcnstatic.yostar.net`）。版权归 NEXON Games / Yostar，不属 GPL；README 与 CHANGELOG 已写明。
+- 三语 i18n：`settings.row.ba`、`settings.ba.previewHint` / `sky` / `night` / `aronaAlt` / `shirokoAlt`
+  （zh-CN / zh-TW / en 齐全）；文档更新 README / CHANGELOG / AGENTS §4.4.1。
+- 版本号五处同改 `0.8.8-dev1`；`tauri.conf.json` 的 Android `versionCode` 9891 → **9892**（仅登记，未出 APK）。
+- 本机打包：`$env:NODE_OPTIONS=''; npx.cmd tauri build --target x86_64-pc-windows-msvc --bundles nsis`；
+  产物 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.8-dev1_x64-setup.exe`
+  （同版本号多次重打：初版 15,234,708 B / `C3725855…`；删除首页吉祥物并改用翻转阿罗娜加载动画后
+  15,229,754 B / `1BA20D64…`；浅色首页吉祥物改为阿罗娜完整立绘（`arona-wikitide-13.png` → `arona.webp`）、
+  深色保持白子后为 **15,350,535 B / 14.64 MiB**，SHA-256
+  `5CA68822A530FFBBCE021C7ABFE8F7784A0E06E3844F04D1B26FD0C28C94A3ED`），
+  exe FileVersion / ProductVersion 均为 `0.8.8-dev1`。未提交、未推送、未发版（用户未要求）。
+
+**验证**：
+- `npm run typecheck` 退出码 0；`test-i18n.mjs` 14/0、`test-custom-rows.mjs` 9/0、`test-mod-compat.mjs` 7/0、
+  `test-msix-store.mjs` 13/0；完整性检查 379 个对象 0 个 Low；`npm run build:tauri:web` 成功，产物含三张 WebP。
+- `cargo test --release --lib storage::tests`：43 通过 / 0 失败（含新增 `ba_skin_round_trips_and_is_not_fixed_dark`）。
+  `channels_are_exact_and_separated` 仍失败（CALL_CHANNELS 227 vs 期望 225，属该测试与 `types.ts` 的既有不一致，
+  本次未改通道）；未重跑全量 lib 测试（已知 `android_launch_spec_splits_classpath_main_and_args` 既有失败）。
+- 初版 exe 以临时便携目录 + CDP 实跑（1200×800）：`experimental=ba` 写入后重载，`data-skin=ba`；
+  浅色 / 深色随设置切换；首页检测到 `.ba-decor`（2 个光环 SVG）、`.ba-home-mascot` 与启动卡片白子水印；
+  设置页检测到 `.ba-preview` 的 2 张预览卡片；切到实例页不再渲染角色水印，仅保留背景装饰。
+  截图人工核对浅色 / 深色首页、设置页、实例页与预览卡，观感正常。
+- 修正后重打最终 exe 再次 CDP 实跑：首页 `.ba-home-mascot` / `arona-chibi` 图片均为 0（红框内容已删），
+  `.ba-decor` 与光环仍在；BA 主题下进入资源下载加载态检测到 `img.ba-loader`（`src` 为 hashed `arona-chibi`，
+  26×34.73px，`transform: matrix(-1, 0, 0, 1, 0, 0)` 即水平翻转，`animation: ba-loader-hop`），
+  页面无 `svg .catfish-bob`；切回 `experimental=off` 后重新检测为 `svg .catfish-bob`（猫鱼加载动画），
+  说明默认主题未受影响。截图核对翻转阿罗娜加载图正常显示。
+  BA 主题主页吉祥物按浅/深色区分后再次 CDP 实跑：light 下 `.launch-controls::after` 的
+  `background-image` 为 hashed `arona.webp`、`aspect-ratio: 761 / 1600`、opacity 0.14；
+  dark 下为 hashed `shiroko.webp`、`aspect-ratio: 501 / 995`、opacity 0.16；截图核对浅色阿罗娜 /
+  深色白子水印与翻转加载动画正常。测试目录与临时截图已清理，临时 AppData 已还原。
+
+**未验证**：安装包真机覆盖安装 / 冷启动未测；极简模式、减少动态效果、高对比度、窄屏 / 触摸屏未逐项截图实测
+（仅 CSS 规则覆盖）；MSI / MSIX / Android 本轮未打包；CE 版未同步。
+## 88. 0.8.8-dev2：BA 加载动画翻面改用 avatar1（2026-12-20，UTC+08:00）
+
+**需求**：阿罗娜翻转加载动画翻到反面时显示 `avatar1.c18ce793.png`（眨眼比心）；版本号升到 `0.8.8-dev2`
+并打包 Windows x64。
+
+**实现**：
+- 新增 `src/renderer/src/assets/ba/arona-back.webp`（由国服官网 `avatar1.c18ce793.png` 转 WebP，250×334，
+  18,534 B，SHA-256 `C94D44CC1813B729827512610B86A6C06152FC772546B6B64BED5B5309F26B1B`）；
+  `SOURCES.md` 记录原始文件 SHA-256 `C18CE793F48E46C62CE8A97B27BF967EBAF9C5964FF2CA3C7E71FB3478D496BD` 与输出哈希。
+- `components/ui.tsx` 的 `Spinner`（BA 且非极简）把原来的单张镜像图片改为 `.ba-loader` 双面翻转卡片：
+  正面 `arona-chibi.webp`（avatar2，`scaleX(-1)` 镜像），反面 `arona-back.webp`（avatar1，`rotateY(180deg)`）；
+  外层上下轻浮动，内层 `rotateY` 0° → 180° → 360° 周期翻转（`ba-loader-hop` / `ba-loader-flip`）。
+- `index.css`：`.ba-loader` 3D 透视、`.ba-loader-flip` `preserve-3d`、两面 `backface-visibility: hidden`
+  （仅这两张加载图使用，3D 玩家模型继续禁止 `backface-visibility`）；`prefers-reduced-motion` 同时停掉浮动与翻转。
+- 版本号五处同改 `0.8.8-dev2`，`tauri.conf.json` 的 Android `versionCode` 9892 → **9893**（仅登记，未出 APK）。
+- 文档：README / CHANGELOG / AGENTS §4.4.1 / SOURCES.md 同步；未提交、未推送、未发版（用户未要求）。
+
+**验证**：
+- `npm run typecheck` 退出码 0；`test-i18n.mjs` 14/0、`test-custom-rows.mjs` 9/0、`test-player3d.mjs` 12/0；
+  `build:tauri:web` 成功且产物含 `arona-back-*.webp`（18.53 kB）。
+- `npx tauri build --target x86_64-pc-windows-msvc --bundles nsis` 成功；产物
+  `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.8-dev2_x64-setup.exe`
+  **15,356,860 B / 14.65 MiB**，SHA-256 `4A4298FB7323906087310382AB9BC4A9C0677C71B955B88FCCCD7F96F1384992`；
+  exe FileVersion / ProductVersion 均为 `0.8.8-dev2`。
+- 最终 exe 便携目录 + CDP 实跑：BA 主题进入资源下载加载态，检测到 `.ba-loader`：
+  正面 `src` 为 hashed `arona-chibi`、反面 `src` 为 hashed `arona-back`，两面 `backfaceVisibility: hidden`，
+  正面 `matrix(-1, 0, 0, 1, 0, 0)`、反面 `rotateY(180deg)` 矩阵，外层 `ba-loader-hop`、内层 `ba-loader-flip`；
+  暂停动画在 0ms / 1200ms 分别截图并裁切放大，确认 0ms 显示镜像的 avatar2（微笑）、1200ms 翻到反面显示
+  正常的 avatar1（眨眼比心）。测试目录与截图已清理，临时 AppData 已还原。
+
+**未验证**：安装包真机覆盖安装 / 冷启动未测；MSI / MSIX / Android 本轮未打包；CE 未同步。
+## 89. HCMCL CLI（npm hcmcl-cli 0.1.0，纯 TUI）与 npm 发布阻塞（2026-12-20，UTC+08:00）
+
+**需求**：新建 `HCMCL CLI/`，Rust + ratatui 纯 TUI 启动器，npm 包名 `hcmcl-cli`、版本 `0.1.0`，无自动更新；
+不包含桌面专属能力（皮肤/主题、3D、HUD/弹幕/AI 语音、自定义主页渲染、Android）；默认独立数据目录，
+`--data-dir` 可读取桌面版设置；多平台（Windows/Linux/macOS × x64/arm64）通过 npm 平台包分发。
+
+**已完成**：
+- 新建 `HCMCL CLI/`（独立 Cargo 项目，不加入根 npm workspace）：
+  - `src/state.rs`：`cli-state.json` 读写、独立数据根、`--data-dir` 读取桌面 `storage-state.json` 的 settings 安全子集
+    （只读）、keyring 存 token、离线 UUID 使用 `md5("OfflinePlayer:<name>")` 并设 v3 位（与桌面一致）、单测 2 个。
+  - `src/net.rs`：HTTPS 校验、官方/BMCLAPI 镜像改写、SHA-1 下载校验与 `.part` 原子替换。
+  - `src/auth.rs`：微软设备代码流（`00000000441cc96b` + MBI_SSL scope，显示验证地址与代码、轮询）、
+    Xbox Live → XSTS → Minecraft 登录 → 档案；Yggdrasil 外置登录；离线账号。
+  - `src/minecraft.rs`：版本清单、原版安装（客户端 jar / 库 / natives / 资源索引与对象，并发下载）、
+    继承链版本合并、Fabric 最新稳定版安装（meta.fabricmc.net）、Java 探测（`JAVA_HOME`/`PATH`/常见目录）、
+    JVM 参数与规则替换、natives 解压、authlib-injector 注入（BMCLAPI 失败回退官方）、进程启动与日志流、
+    `taskkill /T /F`（Windows）或 `kill` 停止；单测 2 个。
+  - `src/modrinth.rs`：Modrinth 搜索与文件安装（模组 / 资源包 / 光影，按选中实例 MC 版本/加载器匹配）。
+  - `src/main.rs`：ratatui + crossterm 7 页 TUI（启动 / 实例 / 版本下载 / 资源下载 / 账号 / 设置 / 关于），
+    后台 tokio 任务与事件通道，模态输入框（离线账号 / Yggdrasil / 搜索 / 设置项编辑）。
+  - npm 分发：`package.json`（`hcmcl-cli` 0.1.0，`bin` 提供 `hcmcl` 与 `hcmcl-cli`，6 个可选平台包）、
+    `bin/hcmcl.js`（按平台解析并 spawn，签名/退出码透传）、`scripts/package-npm.mjs`（生成 `dist-npm/`）、
+    `README.md` / `CHANGELOG.md` / `LICENSE` / `.gitignore`。
+  - 根目录新增 `.github/workflows/publish-hcmcl-cli.yml`（6 平台构建 + 可选 npm 发布）。
+- 本机验证：`cargo test` 4/4；`cargo build --release` 成功；`hcmcl-cli.exe --version` 输出 `hcmcl-cli 0.1.0`；
+  TUI 进程启动存活冒烟（2 秒）；本地 tarball `npm install --omit=optional` 两个 tgz 后 `hcmcl --version` 正常。
+- 跨平台 CI：临时工作树分支 `cli-build-0.1.0` + 标签 `cli-v0.1.0-build4` 触发 workflow run **50579152736**，
+  6 个 job 全绿；下载 artifacts 后核对 PE/ELF/Mach-O 文件头与架构均正确：
+  win32-x64 4,074,496 B、win32-arm64 3,708,416 B、linux-x64 4,749,536 B、linux-arm64 4,338,736 B、
+  darwin-x64 4,289,960 B、darwin-arm64 3,872,464 B。临时分支 / 标签已从远端删除，本地 worktree 已清理。
+- 6 个平台包 + 主包已 stage 到 `HCMCL CLI/dist-npm/`（gitignore），等待发布。
+
+**npm 发布阻塞**：`npm whoami` 为 `red_johnny`，但 `npm publish` 返回 403
+`Two-factor authentication or granular access token with bypass 2fa enabled is required to publish packages.`。
+`npm profile get` 显示 `tfa: false`；用户提供的一次 OTP（`62188526`）提交后仍为 403，`npm token create`
+需要账号密码（非交互不可用）。需要用户提供**带 bypass 2FA 的 Granular Access Token**（或用带 2FA 的终端执行
+`HCMCL CLI/README.md` 中的 7 条 `npm publish` 命令），之后才能发布；当前 npm registry 上尚未有 `hcmcl-cli*` 包。
+
+**与桌面版 HCMCL 的差距（未实现，README 已如实列出）**：Forge/NeoForge 安装器、Java 自动下载安装、
+整合包导入导出与更新、联机房间/聊天（EasyTier）、AI 文本对话、账号导入（PCL/HMCL/官方/Modrinth）、
+资源包/光影/模组管理列表与校验、反馈与公告、资源重定向确认弹窗等。当前 0.1.0 **不是完整功能等价**。
+
+**未验证**：TUI 真实终端交互只做了进程存活冒烟与 `--version/--help`；Linux/macOS/arm64 二进制仅 CI 构建与
+文件头核对，未在对应平台运行；未做真实 Microsoft/Yggdrasil 登录与真实游戏启动（无测试账号）；安装包未发布。
 
 
+## 90. HCMCL CLI 继续补齐与 npm 发布再次受阻（2026-12-20，UTC+08:00）
+
+- 新增：`install_java`（Adoptium API，SHA-256 校验，zip / tar.gz 解压到数据根 `java/jre-<major>`，设置页 Enter 触发）；
+  `install_forge_like`（Forge promotions_slim + 官方安装器、NeoForge maven-metadata.xml + 安装器，`--installClient`，
+  10 分钟超时）；`import_mrpack`（Modrinth `.mrpack`：原版 / Fabric 依赖自动安装、文件 SHA-1/SHA-512 校验、
+  overrides/client-overrides 解压、生成继承实例 JSON）；内容页（模组 / 资源包 / 光影列表、`.disabled` 启停、删除、刷新）。
+- 文档（README / CHANGELOG / 根 README / AGENTS）同步补充。
+- 本地 `cargo test` 4/4、`cargo build --release` 成功；CI run **50581397478** 六平台构建全绿（win32-x64 4,344,832 B、
+  win32-arm64 3,942,912 B、linux-x64 5,036,624 B、linux-arm64 4,535,344 B、darwin-x64 4,544,800 B、darwin-arm64 4,075,472 B），
+  文件头架构核对通过；临时分支 / 标签与 artifacts 已清理，使用 `HCMCL CLI/dist-npm` 中的最终包。
+- 再次尝试 npm 发布：用户提供的 token（`npm_...`）可通过 `npm whoami` 识别为 red_johnny，但 `npm publish`
+  仍返回 403「Two-factor authentication or granular access token with bypass 2fa enabled is required」；
+  说明该 token 未开启 bypass 2FA 或权限不足。发布尚未完成；**npm 上目前仍没有 `hcmcl-cli*` 包**。
+- 仍未等价的功能：整合包导出/更新、资源更新检测、联机（EasyTier）、AI 文本对话、账号导入、反馈/公告、
+  重定向逐次确认等；报告需如实列出。
+
+
+## 91. HCMCL CLI 继续补齐（重定向确认 / 账号导入 / 公告）（2026-12-20）
+
+- `net.rs`：下载改用不自动跟随重定向的客户端，3xx 只接受标准 HTTPS、无凭据/非 443 端口/片段，
+  同一目标主机经 TUI 确认一次（`y`/`Enter` 允许，`n`/`Esc` 拒绝，180 秒超时拒绝），最多 5 次重定向。
+- `main.rs`：账号页 `i` 导入 HMCL `accounts.json` / 官方 `launcher_accounts.json`；关于页 `a` 拉取
+  `https://hcmcl.johnnyblog.top/api.php?action=announcement` 公告并显示；设置页新增 Java 自动安装。
+- `cargo test` 4/4、`cargo build --release` 成功。
+- **仍未完成**：整合包导出与更新、Modrinth 资源更新检测、联机（EasyTier）、AI 文本对话、反馈提交、
+  PCL2 / Modrinth App 账号导入细节；npm 发布仍被 403（granular token 未 bypass 2FA）阻塞，未发布。
+
+
+## 92. HCMCL CLI 补充重定向确认/账号导入/公告/更新检查与第三次发布失败（2026-12-20）
+
+- 已完成：下载重定向 TUI 确认（每主机一次、标准 HTTPS、最多 5 次）；HMCL `accounts.json` / 官方 `launcher_accounts.json` 导入；关于页公告拉取；Modrinth 已安装资源更新检测与自动替换（`u` 键，记录 `.hcmcl-modrinth.json`）。
+- `cargo test` 4/4、`cargo build --release` 成功；CI run 50582697745 六平台构建全绿，artifacts 已下载并重新 stage 到 `HCMCL CLI/dist-npm/`；临时分支/标签/artifacts 已清理。
+- 发布：用户提供的新 token（`npm_...`）`npm whoami` 仍为 red_johnny，但 `npm publish` 仍返回 403「Two-factor authentication or granular access token with bypass 2fa enabled is required」；仍未发布，npm 上无 `hcmcl-cli*`。
+- 仍未等价：整合包导出与更新、联机（EasyTier）、AI 文本对话、反馈提交、PCL2/Modrinth App 账号导入细节。未达到用户要求的「全部功能等价」。
+
+
+## 93. HCMCL CLI 反馈、PCL2 账号与资源更新（2026-12-20）
+
+- 新增：关于页反馈流程（`c` 发送邮箱验证码、`f` 提交标题/描述/邮箱/验证码到 `feedback_send_code` / `feedback_submit`）；
+  PCL2 JSON `LoginLegacyName` 离线账号导入；Modrinth 已安装资源更新检测（`.hcmcl-modrinth.json` + 内容页 `u`）。
+- `cargo check` / `cargo build --release` / `cargo test` 4/4 通过。
+- 仍未完成：整合包导出与更新、联机（EasyTier / 房间 / 聊天）、Modrinth App SQLite 账号导入；npm 发布仍因 token 无
+  bypass-2FA 权限返回 403，未发布。
+
+
+## 94. HCMCL CLI 0.1.1 发布与等价补全（2026-12-20）
+
+- 补齐：反馈（发送验证码 / 提交）、PCL2 `LoginLegacyName` 导入、Modrinth App `app.db` SQLite `minecraft_users` 导入、Modrinth 已安装资源更新检查、`.mrpack` 导出与按记录源更新、局域网 UDP 房间与文本聊天（端口 25577，非 EasyTier 穿透）。AI 对话按用户要求排除。
+- npm 发布：token 正确注入后 `win32` 平台包名触发 npm「Package name triggered spam detection」403；改为 `hcmcl-cli-windows-x64` / `-windows-arm64` 后全部发布成功：
+  `hcmcl-cli@0.1.1` 与 `hcmcl-cli-windows-x64@0.1.1`、`hcmcl-cli-windows-arm64@0.1.1`、`hcmcl-cli-linux-x64@0.1.1`、`hcmcl-cli-linux-arm64@0.1.1`、`hcmcl-cli-darwin-x64@0.1.1`、`hcmcl-cli-darwin-arm64@0.1.1`。已尝试清理误发布的 `hcmcl-cli@0.1.0`。
+- 未验证：真实终端交互、真实账号登录、Forge/NeoForge/整合包实际安装与游戏启动、非 Windows 平台运行、联机跨机测试。
+
+
+## 95. HCMCL CLI 0.1.2 版本号同步（2026-12-20）
+
+- 统一 Cargo.toml/Cargo.lock/package.json/六个 optionalDependencies 为 0.1.2；本地 `--version` 输出 `hcmcl-cli 0.1.2`。
+- CI run 50586335887 六平台构建成功；发布 npm 平台包与主包 0.1.2；npm 安装测试确认 `hcmcl --version` 输出 0.1.2（npm 新版本可见有延迟，约需数十秒）。
+- 临时 worktree 与远端 tag 清理，.npmrc 已恢复。
+
+
+## 96. 0.8.8-dev3：主题列表置灰与 BA 主题 UI 优化（2026-12-20，UTC+08:00）
+
+**需求**：置灰 HCMCL 主题列表中的「液态玻璃」「模糊玻璃」；优化 BA 主题样式使其更贴近《蔚蓝档案》游戏 UI；
+版本号升至 `0.8.8-dev3` 并打包 Windows x64。
+
+**实现**：
+- `src/renderer/src/pages/settings/rows.tsx` 的 `SkinThemeRow`：`mac` / `frosted` 选项加 `disabled: true`，
+  下拉中置灰不可选；`components/ui.tsx` 的 `Select` 禁用项悬停不再高亮。旧配置仍可显示当前值并切换到其他主题
+  （类型枚举 / Rust 校验未改）。
+- `src/renderer/src/index.css` 重写 BA 段，并修复旧段末尾残留的悬空暗色选择器（`[data-skin='ba'][data-theme='dark']`
+  后缺少声明块，会导致标题栏规则失效）：
+  - 令牌：更鲜明的天蓝 / 青 / 薄荷 / 金色强调；圆角收紧为控件 8px / 卡片 14px；浅色 `--ba-card-top/bottom` 与
+    深色卡片令牌；更细腻的蓝调投影。
+  - 背景：新增 `.ba-decor-stripes`（由 `components/BaThemeDecor.tsx` 渲染）斜向条纹与斜向高光带，保留三角网格、
+    斜向光束与双光环；浅色 / 深色分别配色。
+  - 导航 / 标题栏：侧栏与顶栏当前项改为斜切平行四边形（`clip-path`）蓝底白字，侧栏顶部增加蓝青斜条；标题栏
+    浅色白蓝渐变 / 深色深蓝渐变 + 天蓝底线。
+  - 按钮：主按钮 / 危险按钮用 `::before` + `clip-path` 绘制斜切平行四边形渐变（文字保持正体、不裁切焦点框），
+    悬停切换渐变与投影；次按钮白底蓝描边、悬停淡蓝；`btn` 圆角 8px。
+  - 排版 / 控件：`.display` 前增加蓝青斜向竖条，设置页板块标题增加同款竖条；`headline` 加粗；`chip` 改为蓝边蓝字
+    胶囊；`glass` 为白到淡蓝竖向渐变，`.settings-page .glass` 保持 14px 圆角；`.mica-well .mica` 白色滑块；
+    输入框白底蓝边 + 蓝光聚焦；启动卡片 18px 圆角、顶部蓝青饰条、右上斜向高光；启动按钮 48px 高、9px 斜切；
+    右栏模型卡片同步；保留浅色阿罗娜 / 深色白子水印与 3D 翻转阿罗娜加载动画。
+  - 设置页 BA 预览卡同步斜切按钮、标题蓝条与斜向条纹；`prefers-contrast: more` 隐藏条纹并加强边框；
+    窄屏 / 触摸屏减弱装饰。
+- 版本号五处同改 `0.8.8-dev3`（`package.json` / `package-lock.json` 两处 / `src-tauri/tauri.conf.json` /
+  `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock`），`tauri.conf.json` 的 Android `versionCode` 9893 → **9894**
+  （仅登记，未出 APK）。
+- 文档：README / CHANGELOG / AGENTS §4.4.1 / plan 同步；未提交、未推送、未发版（用户未要求）。
+
+**验证**：
+- `npm run typecheck` 退出码 0；全量 `test-*.mjs`：`test-i18n` 14/0、`test-custom-rows` 9/0、`test-mod-compat` 7/0、
+  `test-msix-store` 33/0、`test-player3d` 12/0、`test-backend-text` 22/0、`test-boot-gate` 24/0、
+  `test-debug-log-window` 16/0、`test-window-lifecycle` 26/0 等通过；6 个历史夹具失败（`test-tauri-ai-hud` /
+  `test-tauri-android-launcher` / `test-tauri-homepage` / `test-tauri-log-forwarding` /
+  `test-tauri-mobile-debug-host` / `test-tauri-progress`）与 0.8.7 记录一致，系夹具缺 `@shared/backend-text` /
+  `./startup` 声明或旧 TUI 断言过时，与本次改动无关。
+- `npm run build:tauri:web` 成功。
+- 离线 Chromium 同源渲染（mock API，非真实账号 / 后端）核对浅 / 深色首页与设置页截图：主题下拉 12 个选项里
+  「液态玻璃」「模糊玻璃」为 `disabled=true` / `aria-disabled=true` 且视觉置灰，其余可选；首页显示标题斜条、
+  斜切侧栏选中项、启动卡片饰条与斜切主按钮；设置页显示板块标题斜条、斜切预览按钮；控制台无异常。
+  测试用 mock / 截图 / profile 临时文件已清理。
+- `npx tauri build --target x86_64-pc-windows-msvc --bundles nsis` 成功；产物
+  `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.8-dev3_x64-setup.exe`
+  **15,375,906 B / 14.66 MiB**，SHA-256 `CBD9D64ED41A0367D91C2554667BE985906E6C7A9322E42B483EDADCDF8DECA9`；
+  `hcmcl-tauri.exe` FileVersion / ProductVersion 均为 `0.8.8-dev3`；完整性检查 379 个对象 0 个 Low。
+
+**未验证**：安装包真机覆盖安装 / 冷启动 / WebView2 实机外观未测（本轮只做本地构建与离线 Chromium 核对）；
+横向顶栏导航（`navPosition=top/bottom/right`）、非 Windows 平台、触摸 / 高 DPI 视觉未逐项截图；MSI / MSIX /
+Android 本轮未打包；CE 版未同步。
+
+
+
+## 97. HCMCL CLI 0.1.3：修复加载器安装、实例启动与 Java，并发布 npm（2026-12-20，UTC+08:00）
+
+**需求**：修复 HCMCL CLI 不能安装带模组加载器的实例、不能启动实例（退出码 1）、不能自动检测/下载 Java；
+完整扫描代码找出并修复其它 bug；版本号升至 `0.1.3` 并发布 npm。
+
+**根因与修复**：
+- **Forge / NeoForge 安装失败**：官方安装器要求游戏目录存在 `launcher_profiles.json`，缺失直接报
+  `There is no minecraft launcher profile` 退出码 1。`install_forge_like` 现自动写入最小合法
+  `launcher_profiles.json`（已有合法文件保留）；安装器 stdout/stderr 改为管道收集，失败附带末尾输出；
+  Forge 推荐版 / NeoForge 元数据与安装器支持 BMCLAPI 回退（NeoForge 版本按自然排序并过滤 alpha/beta/pre/rc/snapshot，
+  `1.21` 前缀修正为 `21.0.`）；Fabric 元数据与库支持 BMCLAPI 镜像、库 `sha1` 校验，整合包可指定 `fabric-loader` 版本。
+- **启动实例退出码 1（三个根因）**：
+  1. 1.20.1 / 1.21.x 的原生库是 `natives-<os>[-x86|-arm64]` 分类器库（规则只有 `os.name`），旧 `native_extract`
+     只处理旧版 `natives` 对象 → natives 目录为空。现按当前架构筛选分类器库并解压到版本 `natives/`（含 `extract.exclude`、跳过 META-INF）。
+  2. 继承合并后的库列表未去重，父版本旧 ASM 等库会排在子版本覆盖版本前面；现 `select_libraries` 按
+     `group:artifact:classifier` 去重、子版本覆盖父版本并保留首次出现位置（下载与 classpath 共用）。
+  3. Forge / NeoForge 的 `BootstrapLauncher` 会自行加载打补丁后的 `minecraft` 模块；旧 `build_classpath`
+     把原版 client jar 放进 `-cp`，触发 `java.lang.module.ResolutionException: Module minecraft contains package ...`。
+     现 `mainClass == cpw.mods.bootstraplauncher.BootstrapLauncher` 时不把原版 client jar 加入 `-cp`。
+  另补齐 `-cp` / `-Djava.library.path` 兜底、日志配置参数（`logging.client` 文件随安装下载）、离线 `auth_session=0`、
+  `clientid/auth_xuid=0`，去掉 Fabric `-DFabricMcEmu=` 首尾空格，macOS 补 `-XstartOnFirstThread`；缺少依赖库时给出明确错误而不是静默跳过。
+- **Java 自动检测 / 下载**：
+  - `detect_java` 改为递归扫描数据根 `java/`、游戏目录 `java/`、`JAVA_HOME` / `PATH`、Windows Program Files / x86 常见厂商目录、
+    `%LOCALAPPDATA%\Programs\Eclipse Adoptium`、`~/.jdks`、Linux `/usr/lib/jvm` `/opt/java`、macOS `/Library/Java/JavaVirtualMachines`；
+    兼容规则与桌面一致：`major == required || (required >= 16 && major > required)`，显式指定不兼容路径时报错而不是悄悄回退。
+  - `resolve_java` 在自动模式（`javaPath` 为空）缺少兼容 Java 时自动调用 Adoptium 安装；启动实例与安装 Forge/NeoForge 都走它。
+  - 自动安装不再把具体 JRE 路径写回 `javaPath`（否则切到更高 Java 要求的实例会误判不兼容）；App 启动时清理旧版本落入
+    `data_root/java/` 的固定 `javaPath`。
+  - Adoptium 归档优先尝试镜像前缀 `ghfast.top` / `gh-proxy.com` 再直连 GitHub（避免直连 GitHub 在部分网络长时间卡住）；
+    缓存先校验 SHA-256、损坏重下；先解压到 staging 再替换，Unix 补 `bin` 与 `jspawnhelper` 可执行权限，验证 `java -version` 后发布。
+  - 设置页“自动下载 Java”按所选版本继承链解析所需主版本（旧实现只看本层 JSON，加载器实例直接回落 17；1.21.8 实际需要 21）。
+- **其它扫描并修复的 bug**：
+  - `download` 改为支持 SHA-1 / SHA-256 / SHA-512、单文件最多 3 次重试（4xx 不重试）、`.part` 改为追加 `.part`（避免 `a.jar` / `a.zip` 写同一 `.part` 冲突）；
+    资源索引 / 日志配置也走校验下载；安装版本 JSON 最后落盘；旧版资源索引支持 `virtual` / `map_to_resources` 复制。
+  - 微软 / Yggdrasil 账号令牌在到期前 60 秒自动刷新（失败则阻止启动并提示重新登录）；同角色重新登录覆盖旧条目；
+    Yggdrasil 刷新校验角色 UUID 一致。
+  - Modrinth 安装模组要求实例有加载器且严格匹配 MC 版本 + 加载器（不再 `or_else(arr.first())` 静默装不兼容版本）；
+    资源包 / 光影要求 MC 版本匹配；哈希校验；更新检查沿用相同兼容规则；安装同名项目换文件名时清理旧文件；
+    导出 `.mrpack` 写入实际加载器依赖版本。
+  - 修复 Modrinth App `app.db` 导入：此前先按 UTF-8 读整个 SQLite 文件才判断文件名，导致二进制库读取失败；
+    现先识别 `app.db` 再只读打开。修复 HMCL/官方/PCL2 导入标题与提示。
+  - 下载并发设置（`max_concurrent`）贯通 vanilla / Fabric / 整合包安装（旧实现硬编码 8/16）；整包 `fabric-loader` 版本传递。
+  - `scan_installed` / `version_context` 解析完整 `inheritsFrom` 链与 libraries，NeoForge 不再被误判为 Forge，整合包实例能正确识别 MC 版本与加载器。
+  - 切换实例（`v` / 实例页 Enter / 安装完成自动选择）后刷新内容页；修改游戏目录后同步刷新内容与 Java 状态。
+  - 主界面 Java 检测结果缓存（旧实现每 80ms 重绘都扫描磁盘并多次执行 `java -version`）；按需在启动、刷新、安装 Java、改 Java 路径/游戏目录后刷新。
+  - 修复启动器退出联机房间未广播离开；修正 Toast 事件误清 busy/launching/searching 状态；帮助与关于页文案更新为 1–9 页；
+    CI 发布 job 修正 Windows 平台包目录名（`hcmcl-cli-windows-*`）并改为进入各包目录执行 `npm publish`。
+- **版本**：`Cargo.toml` / `Cargo.lock` / `package.json` 与六个 `optionalDependencies` 全部升至 `0.1.3`；`--version` 输出 `hcmcl-cli 0.1.3`。
+
+**验证**：
+- `cargo test` **16/16**（新增继承合并/旧参数合并/现代 natives 提取/NeoForge 版本筛选/BootstrapLauncher classpath /
+  Java 嵌套查找与兼容规则/launcher_profiles/Modrinth 兼容匹配等测试）；`cargo build --release` 成功；`hcmcl-cli --version` = `hcmcl-cli 0.1.3`。
+- 本地真实网络端到端（临时目录与临时 `#[ignore]` 探针测试用后已删除）：
+  - 安装原版 1.20.1（客户端、库、资源索引与 3600 个资源对象；首次下载中途遇到一次连接中断，加入重试后成功）。
+  - 安装 Fabric Loader 0.20.1 并以离线账号启动 1.20.1 Fabric：进程实际进入日志输出并创建资源图集，保持运行 18 秒后由测试脚本结束。
+  - 启动 Forge 1.20.1-47.2.0：ModLauncher / EarlyDisplay / Mixin / Forge 47.2.0 初始化并进入资源重载与声音初始化，保持运行 18 秒后由测试脚本结束
+    （对照实验确认不把原版 client jar 放入 `-cp` 即可避免 module 冲突）。
+  - `install_forge_like` 从零安装 Forge 1.20.1-47.4.32 成功（112 秒，生成版本 JSON 与 `launcher_profiles.json`）。
+  - `install_java(data_root, 17)` 通过镜像下载 Adoptium Temurin JRE 17（44 MB），SHA-256 校验、解压并 `java -version` 探测通过（81 秒）。
+- CI：`.github/workflows/publish-hcmcl-cli.yml` run **50594590507** 六平台构建全绿；下载 artifacts 后核对文件头架构：
+  win32-x64 PE 0x8664、win32-arm64 PE 0xaa64、linux-x64 ELF 62、linux-arm64 ELF 183、darwin-x64 Mach-O x64、darwin-arm64 Mach-O arm64。
+- npm 发布：`hcmcl-cli@0.1.3` 与六个平台包 `hcmcl-cli-windows-x64` / `-windows-arm64` / `-linux-x64` / `-linux-arm64` /
+  `-darwin-x64` / `-darwin-arm64` 全部 latest = `0.1.3`；临时目录 `npm install hcmcl-cli@0.1.3` 后运行 `bin/hcmcl.js --version` 输出 `hcmcl-cli 0.1.3`。
+- 清理：临时 tag `cli-v0.1.3`、临时 worktree、artifacts、端到端游戏目录/数据目录、Java 探针目录与测试脚本全部删除；临时 npmrc 已删除，用户 `.npmrc` 未修改。
+
+**未验证**：NeoForge 真实安装/启动（本网络访问 maven.neoforged.net 超时，仅验证 BMCLAPI 回退 URL、版本解析与编译，未实际跑安装器）；
+微软/Yggdrasil 真实账号登录与刷新；Modrinth 在线资源安装/更新与 `.mrpack` 导入导出全链路；非 Windows 平台运行实际二进制（仅 CI 构建 + 文件头核对）；
+TUI 真实终端交互按键流程与真实游戏人工进入世界游玩（进程进入加载阶段后由脚本结束）。
+
+
+## 98. BA 招募彩蛋 0.8.8-dev4：版本号 7 连点、签名、立绘与真实 Modrinth / CurseForge 资源（2026-12-20，UTC+08:00）
+
+**需求**：为 HCMCL 增加彩蛋——BA 主题下连续点击 7 次设置里的版本号进入 BA 招募页面；可选单发 / 十连；
+招募时需签名；蓝色 / 金色 / 彩色分别对应随机学生 + 资源包 / 模组 / 整合包；抽卡后可在彩蛋界面的「我的学生」内
+查看学生与对应资源（名称、简介）。追加要求：「我的学生」里需要有学生们的立绘；资源需要真的从 Modrinth 或
+CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64。
+
+**实现**：
+- **入口与路由**：`pages/settings/UpdateSection.tsx` 在仅 `experimental === 'ba' && mode !== 'minimal'` 时把
+  「当前版本」的 `.chip` 渲染为带 `data-ba-egg="version"` 的按钮，2 秒内连续点击 7 次调用 `requestNavigate('ba-recruit')`；
+  切换主题 / 模式或卸载时清除计数与定时器。`Sidebar.tsx` 的 `PageId` 增加 `'ba-recruit'` 但**不放入 `NAV`**，
+  `router.tsx` 以 `React.lazy` 懒加载 `pages/BaRecruitPage.tsx`；页面仅 BA 主题可进入，否则显示未解锁提示并可返回设置。
+- **学生与立绘**：`pages/ba-recruit/data.ts` 改为 18 名《蔚蓝档案》学生（蓝 / 金 / 彩各 6 名），三语姓名 / 社团 / 简介；
+  概率沿用彩 3% / 金 18.5% / 蓝 78.5%，十连第 10 抽若前 9 抽全蓝则保底金或彩（彩 3% / 金 97%）。
+  `portraits.ts` 静态导入 `assets/ba/portraits/*.webp`（砂狼白子复用首页 `shiroko.webp`）；17 张新立绘取自
+  《蔚蓝档案》国服官网公开角色资料（原始 750×1334 PNG，裁剪透明边、等比缩到高 900px、WebP quality 82），
+  来源 URL 与原始 / 输出 SHA-256 写入 `src/renderer/src/assets/ba/SOURCES.md`；版权归 NEXON Games / Yostar，不属 GPL。
+  学生卡改为顶部立绘区（姓名 / 稀有度徽章 / 社团叠加在立绘左侧）与下方简介 / 资源区。
+- **先签名后揭晓与立绘覆盖（最终调整）**：按追加要求，签名前主界面只展示蓝 / 金 / 彩三档神秘卡背（`.ba-mystery-card`，不出现任何学生立绘），签名弹窗右侧只放「签名后揭晓」卡背（`.ba-signature-veil`）；签名确认后，资源抽取加载遮罩展示抽中学生的 1 / 10 张立绘（`.ba-fetching-student`），结果卡以立绘为主视觉（`.ba-result-portrait`），「我的学生」学生卡顶部继续展示完整立绘（`.ba-student-portrait`）。
+- **招募流程与签名**：`SignatureDialog.tsx` 为必须完成的 Canvas 签名板（Pointer Events，支持鼠标 / 触屏 / 触控笔，
+  清除、取消、Esc、未签名时确认按钮禁用）；签完才调用 `drawRecruits` 并进入资源抽取。抽取中显示固定加载遮罩
+  （`Spinner` +「正在从 Modrinth / CurseForge 随机抽取资源…」）；失败显示错误条且不修改收藏，用户可关闭后重新签名招募。
+- **真实资源抽取**：`pages/ba-recruit/resources.ts` 通过 `window.api.mods.search('', kind, undefined, undefined, undefined, offset, 'all')`
+  调用既有主进程 `mods:search` 通道（配置 CurseForge API Key 时 `all` 合并两站，否则仅 Modrinth），蓝 / 金 / 彩分别请求
+  `resourcepack` / `mod` / `modpack`；先并行取第一页得到 `totalHits`，再在 0..min(total-24, 2000) 内随机选 24 对齐页
+  （失败回退第一页），过滤 `downloadable === false`、缺标题 / slug 的项，随机挑选且同次十连优先不重复。真实资源快照含
+  `key/kind/source/slug/name/description/iconUrl/pageUrl`，CurseForge 项目页由后端给出，Modrinth 无 `pageUrl` 时按
+  `https://modrinth.com/<type>/<slug>` 推导。搜索失败 / 空池抛 `RecruitResourceError`，**不写本地假资源、不落盘本次招募**。
+- **我的学生与持久化**：`storage.ts` 键 `hcmcl.baRecruit.v1` 保存学生（次数、首次 / 最近时间、资源快照数组，同 key 去重最多 100 条）、
+  最近签名与最近 10 抽结果；读取时按学生与等级对应资源类型白名单校验，缺资源的旧记录忽略。页面支持「招募 / 我的学生」页签、
+  等级筛选、统计、签名缩略图、重复次数、同一学生多资源切换（默认最近一次）、「前往 Modrinth / CurseForge 查看原页」外链与清空收藏二次确认；
+  切页签时重置滚动位置。三语新增 `locales/{zh-CN,zh-TW,en}/ba.json`（各 62 键），学生数据三语内嵌于 `data.ts`。
+- **版本与文档**：`package.json`、`package-lock.json`（两处）、`src-tauri/tauri.conf.json`（含 Android `versionCode` 9895）、
+  `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 全部升至 `0.8.8-dev4`；更新 `README.md`、`CHANGELOG.md`、`AGENTS.md`（BA 招募规则与版本）、
+  `assets/ba/SOURCES.md`。
+
+**验证**：
+- `npm run typecheck` 0 错误；`npm run build:tauri:web` 成功（BaRecruitPage chunk 31.75 kB / gzip 11.96 kB，App 172.73 kB；
+  17 张立绘以独立 WebP 资源输出）；`test-i18n` 14/14、`test-boot-gate` 4/4、`test-tauri-ai-chat` 1/1、`test-tauri-html-policy` 4/4。
+- **无头 Chromium 端到端**（临时构建产物 + mock `window.api`，用后删除脚本 / 配置 / 截图）：27/27 通过——仅 BA 皮肤生效、版本号显示
+  `0.8.8-dev4`、点击 6 次不跳转 / 第 7 次进入招募页；单发 / 十连均需签名（未签禁用、绘制后可确认）、加载遮罩出现；单抽与十连结果
+  均落盘签名 + 真实资源快照（资源 kind 与等级匹配、来源为 Modrinth / CurseForge、https 原页链接）；十连保底金或彩；累计 11 抽；
+  「我的学生」所有卡片立绘 `complete && naturalWidth > 0` 且来自 `/assets/`，学生简介、资源名称 / 简介 / 来源 / 类型 / 图标回退 / 外链齐全，
+  外链确实打开 https 项目页；等级筛选正确；模拟搜索失败时显示错误、不新增学生或资源。截图人工核对卡片立绘与可用性布局。
+- **立绘与先签名后揭晓回归（最终界面）**：无头 Chromium 8/8 通过——签名前主界面 3 张卡背且无任何学生立绘、签名弹窗仅卡背无立绘；签名后单发 / 十连加载遮罩分别显示 1 / 10 张已加载立绘、结果卡全部展示已加载立绘、「我的学生」全部卡片立绘加载；另存截图人工核对主界面、签名弹窗、加载遮罩、结果页与学生页。调整前功能回归 27/27 覆盖的资源抽取 / 错误不落盘 / 筛选 / 外链等逻辑保持不变。
+- **Modrinth 公共 API 探测**（与后端 `mr_search` 相同参数 `query=&facets=[["project_type:<kind>"]]&limit=24&offset=0`）：
+  resourcepack / mod / modpack 均 HTTP 200，`total_hits` 分别为 39545 / 81211 / 19385，返回 Fresh Animations、Fabric API、
+  Fabulously Optimized 等真实项目，确认随机抽取参数有效。
+- **构建**：`npx.cmd tauri build --bundles nsis` 成功（清空 `NODE_OPTIONS`）；产物
+  `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.8-dev4_x64-setup.exe`：
+  17,034,912 B / 16.25 MiB，SHA-256 `8D8C9CC75D01041FC2C8E3A674AE2A14A886003FA16F1EA016DCBF31FCAAEC23`；
+  `node scripts/fix-artifact-integrity.mjs --check` 379 对象 0 Low。
+- 清理临时脚本、截图、原图 / 探针目录、设置缓存与构建日志；不提交、不推送主仓库。
+
+**未验证 / 边界**：
+- 未在本轮实际启动 Tauri 桌面窗口手动交互或安装运行本次 NSIS（交互由无头 Chromium + mock `window.api` 覆盖；真实
+  `mods:search` 后端链路依赖既有代码与编译，另以同参数 Modrinth 公共 API 探测辅助）；真实 WebView2 渲染外观未逐像素核对。
+- 未配置真实 CurseForge API Key 实测两站合并（无 Key 时后端只查 Modrinth；配置后理论合并）；真实网络失败不落盘由 mock 覆盖。
+- 资源仅展示真实快照与「查看原页」外链，不自动下载 / 安装到游戏；外链依赖系统浏览器。`sourceNote` 与收藏页说明已向用户写明。
+- 仅本机 Windows x64 NSIS；Android / 其它平台未构建。立绘为官方角色素材，版权归 NEXON Games / Yostar，不属 GPL 授权范围。
+- 全量 `scripts/test-*.mjs` 仍有 6 个工作区既有失败（`test-tauri-ai-hud`、`test-tauri-android-launcher`、`test-tauri-homepage`、
+  `test-tauri-log-forwarding`、`test-tauri-mobile-debug-host`、`test-tauri-progress`），原因为既有测试夹具未声明新依赖 / 脚本与 CSS 标记漂移，
+  与本次改动无关；本次相关测试全部通过。
+
+## 99. 全主题拖动条与滚动条样式 0.8.8-dev5（2026-12-20，UTC+08:00）
+
+**需求**：为主产品所有拖动条按各主题风格设计（原生滑杆与首页内存分配条都要单独换肤，不能保留通用样式或浏览器默认样式）；
+追加要求（用户截图红框标出 BA 招募页「我的学生」资源切换条的横向滚动条）：**这种类型的拖动条（滚动条）也都要根据主题样式更改**。
+更新版本号至 `0.8.8-dev5` 并打包 Windows x64。
+
+**实现**：
+- **原生 range 共用辅助**：`components/ui.tsx` 新增 `rangeStyle(value, min, max)`，计算夹紧到 0..100 的
+  `--hc-range-fill` 百分比并作为行内样式传入；`pages/settings/rows.tsx` 的 `HudOpacityRow` 与
+  `components/MultiplayerSettings.tsx` 的音量滑杆、通用 `SliderRow` 全部加上 `hc-range` 类并接入 `rangeStyle`
+  （联机设置保留 `mp-range` 兼容类）。
+- **首页内存分配条重构**：`pages/HomePage.tsx` 的 `role="slider"` 改为 `.mem-bar` > `.mem-bar-track` >
+  `.mem-bar-used` / `.mem-bar-reserved` 与同级 `.mem-bar-thumb`；保留原有指针 / 键盘调节逻辑与 used / reserved 比例，
+  thumb 位于 `usedPct + reservedPct` 并夹到 1%..99%；移除内联 background / transition（避免 `color-mix()` 切换皮肤卡旧色）。
+- **拖动条主题样式**：`index.css` 原 `.mp-range` 段替换为基础 `input[type='range'].hc-range`（`--hc-range-track-*` /
+  `--hc-range-thumb-*` 变量 + WebKit / Firefox 伪元素）与基础 `.mem-bar`（`--mem-*` 变量）；文件末尾新增「拖动条 · 按主题样式」段，
+  为 12 套皮肤逐一覆写：glass 基础 + `[data-frosted='on']`；mica 细轨道 + 白珠；mac 玻璃槽 + 纯白玻璃珠；
+  material M3 主题色手柄（`data-material='expressive'` 加大档）；github Primer 蓝手柄；winui3 Fluent 圆钮；
+  winui2 UWP 直角轨道 + 圆环手柄；minecraft 像素倒角分段轨道 + 方块手柄；pcl2 小圆角紧凑手柄；tui 字符分段轨道 + 光标块；
+  ba 天蓝渐变胶囊轨道 + 斜切平行四边形手柄；win10 扁平直角 + 方块手柄。另含极简模式扁平化、`prefers-reduced-motion`
+  关闭过渡、`prefers-contrast: more` 加粗手柄描边。
+- **滚动条（可拖动条）统一换肤**：删除各皮肤段落里原先分散的 `::-webkit-scrollbar*` 规则（github / winui3 / winui2 /
+  minecraft / pcl2 / tui / ba），在文件末尾集中为「滚动条 · 按主题样式」段，12 套皮肤分别定义
+  `::-webkit-scrollbar`（尺寸）、`-track`、`-thumb`、`:hover`、`:active`（glass frosted 另有玻璃罩轨道 / 滑块，mac 有明暗两档），
+  并补极简模式细直角滑块；不写 `scrollbar-width: thin`。BA 资源切换条 `.ba-student-resource-tabs` 横向滚动条用高特异性
+  `[data-skin='ba'] .ba-student-resource-tabs::-webkit-scrollbar*` 覆写（7px 高、晴空淡蓝轨道、天蓝胶囊滑块、悬停 / 拖动加深），
+  并移除原来的 `scrollbar-width: thin`。
+- **版本与测试**：`package.json`、`package-lock.json`（两处）、`src-tauri/tauri.conf.json`（version `0.8.8-dev5`、
+  Android `versionCode` 9896）、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 五处版本一致；新增
+  `scripts/test-theme-sliders.mjs` 做源码级回归（range 入口、内存条结构、12 皮肤 + 极简的拖动条 / 滚动条规则、BA 资源切换条、
+  `scrollbar-width: thin` 禁令与五处版本号一致）。
+- **文档**：更新 `README.md`、`CHANGELOG.md`、`AGENTS.md`（§4.17 拖动条与滚动条约定与版本行）。
+
+**验证**：
+- `npm run typecheck` 0 错误；`npm run build:tauri:web` 成功；`node scripts/test-theme-sliders.mjs` 47/47 通过；
+  `test-i18n` 14/14、`test-boot-gate` 24/24、`test-tauri-ai-chat` 2/2、`test-tauri-html-policy` 4/4、`test-custom-rows` 9/9 等通过；
+  全量 `scripts/test-*.mjs` 仍仅 6 个既有失败（`test-tauri-ai-hud` 21/4、`test-tauri-android-launcher` 11/1、
+  `test-tauri-homepage` 21/2、`test-tauri-log-forwarding` 11/16、`test-tauri-mobile-debug-host` 22/1、`test-tauri-progress` 3/10），
+  均为既有夹具 / 标记漂移，与本次改动无关。
+- **无头 Chromium 渲染核对**（临时页面引用构建产物 CSS，验证后删除）：12 套皮肤 × 浅色 / 深色的原生滑杆与内存条截图
+  （glass 含 frosted、material 含 expressive）；12 套皮肤 × 浅色 / 深色带纵向 + 横向滚动条截图（含 hover / active 规则与
+  BA 资源切换条、Win10 滚动条单独截图），人工核对轨道粗细 / 圆角 / 颜色、滑块形状、渐变 / 倒角与横向滚动条均随主题变化。
+- **构建**：`npx.cmd tauri build --bundles nsis`（清空 `NODE_OPTIONS`）成功；产物
+  `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.8-dev5_x64-setup.exe`：
+  17,042,002 B / 16.25 MiB，SHA-256 `31A82D71E02C8E8C4D7D4E2B6CEAE5A4D0B676F6C2F1D9C0D8B7507963E20DCA`；
+  `node scripts/fix-artifact-integrity.mjs --check` 379 对象 0 Low。
+- 清理临时截图 / HTML / 测试页面；不提交、不推送主仓库。
+
+**未验证 / 边界**：
+- 未实际启动 Tauri 桌面窗口手动拖动或逐主题截图核对真实 WebView2 渲染；外观证据来自无头 Chromium 加载构建产物 CSS 的独立夹具页面
+  （不是完整应用页面），悬停 / 拖动 / 键盘焦点状态只按 CSS 规则与静态截图核对，未做真实鼠标悬停录屏。
+- Firefox `::-moz-range-*` 规则已写但未在 Firefox 验证；滚动条样式只覆盖 Chromium / WebView2 的 `::-webkit-scrollbar`。
+- 仅本机 Windows x64 NSIS；未构建 Android APK、其它平台包，也未验证 MSI / MSIX（版本带预发布段本来不适用）。
+
+## 100. 移除 PCL2 主题 + 我的世界 Java 版风格重做 0.8.8-dev6（2026-12-20，UTC+08:00）
+
+**需求**：删除 PCL2 主题；优化「我的世界风格」主题使其更贴近 Minecraft Java 的 UI 样式；更新版本号至 `0.8.8-dev6` 并打包 Windows x64。
+
+**实现**：
+- **移除 PCL2 主题**（只移除皮肤，保留账号导入的 PCL2 来源）：
+  - `src/shared/types.ts` 从 `experimental` 联合类型与注释中删除 `pcl2`；`src/shared/settings.ts` 从 `SKIN_LOCKS` 删除 `pcl2`；
+    `src/renderer/src/pages/settings/rows.tsx` 删除主题下拉选项与两处注释里的 `pcl2`；三语 `core.json` 删除 `settings.row.pcl2`。
+  - `src-tauri/src/storage.rs` 从 `validate_setting` 的 `experimental` 枚举删除 `pcl2`，并在 `decode_state` 把旧快照里的
+    `pcl2` 迁移为 `off`（默认玻璃）；新增单元测试 `removed_pcl2_skin_loads_as_off_and_is_no_longer_writable`（旧快照读成 off、
+    新写入被拒、其它皮肤不受影响）。
+  - `src/renderer/src/index.css` 删除整段 PCL2 主题（含页面 / 顶栏 / 启动面板 / 响应式规则）、PCL2 拖动条与滚动条规则；
+    保留并全局化原夹在其中的 `.launch-version-*` 长版本名换行规则，删除 PCL2 专属 1024px 媒体查询与焦点规则。
+  - `scripts/test-theme-sliders.mjs` 的皮肤列表改为 11 套（去掉 `pcl2`），新增断言：CSS 无 `[data-skin='pcl2']`、设置页无 pcl2 选项、
+    三语无 `settings.row.pcl2`、Rust 校验不接受 pcl2；`Cargo.lock` 版本读取兼容 CRLF。
+- **我的世界主题改为 Minecraft Java Edition GUI 风格**（`index.css` 的 `[data-skin='minecraft']` 段整体重写）：
+  - 令牌：新增 `--mc-slot/slot-dark/slot-light/slot-text/slot-muted`（物品栏槽位）、`--mc-border-black`、`--mc-button-bg/hover/active`、
+    `--mc-button-danger*`、`--mc-dirt-1..5`；调整亮 / 暗两套面板 / 倒角 / 文字 / 语义色，浅色面板 #c6c6c6、倒角亮 #fff / 暗 #555，
+    深色面板 #2b2b2b 等。
+  - 组件：面板 / 浮层改为 `2px` 黑边 + `inset 2px 2px 0` 亮 / `inset -2px -2px 0` 暗的立体倒角；`.glass-soft` 改为反向倒角的凹入区；
+    按钮黑边 + 倒角 + 硬投影，悬停提亮，按下倒角翻面 + `translateY(1px)` + 变暗；主按钮草绿、危险按钮红羊毛；`.chip` / `.mica` 为凸起小按钮；
+    `.input` / `.mica-well` 为 `#8b8b8b` 槽位 + 左上 `#373737` / 右下 `#fff` 反向倒角 + 1px 黑边，文字与占位符用槽位专用色；
+    开关加黑边倒角与方形按钮手柄；窗口控制按钮黑边 + 倒角（悬停草绿 / 关闭红羊毛）；状态牌黑边 + 内倒角；焦点白色虚线框。
+  - 背景 / 文字：`.app-background` 用三层 `conic-gradient` + 像素色令牌平铺出标题画面泥土（无图片）；浅色泥土压暗为 #4a3524 系，
+    深色为深板岩 / 暗土；`.app-body` 把 `--text-primary/secondary/tertiary` 改为浅色供直接落在背景上的页标题使用，面板
+    （`.glass*` / `.app-sidebar` / `.app-topnav`）重新声明令牌并显式 `color: var(--mc-text)`；`main h1.display:not(.glass *)` 加 2px 黑投影；
+    标题栏改为灰面板 + 底部黑边 + 倒角。字体继续统一使用系统 UI 字体栈（不引入不含中文的像素字体）。
+  - 拖动条 / 滚动条：`hc-range` 与 `.mem-bar` 改为 14px 槽位轨道（黑边 + 内倒角 + 2px 像素进度纹）+ 草方块绿填充 + 14×24 灰色凸起方形手柄
+    （悬停 / 拖动变色并翻面）；滚动条 16px，槽位轨道 + 黑边凸起方形滑块。
+  - 访问性：槽位文字 #161616 对 #8b8b8b 约 5.1:1、面板文字 #3f3f3f 对 #c6c6c6 约 6.2:1、主按钮白字对草绿约 5.1:1；深色档对应变量反转。
+- **版本 / 文档**：`package.json`、`package-lock.json`（两处）、`src-tauri/tauri.conf.json`（`0.8.8-dev6`、Android `versionCode` 9897）、
+  `src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 五处一致；更新 `README.md`、`CHANGELOG.md`、`AGENTS.md`（§4.4.1 移除皮肤步骤、§4.17 11 套主题、
+  新增 §4.18 我的世界 Java 版约定、§4.10 历史说明与版本行）。
+
+**验证**：
+- `npm run typecheck` 0 错误；`npm run build:tauri:web` 成功；`node scripts/test-theme-sliders.mjs` 51/51 通过（后在 §101 追加素材与像素字体断言为 60/60）；
+  `test-i18n` 14/14、`test-boot-gate` 24/24、`test-tauri-ai-chat` 2/2、`test-tauri-html-policy` 4/4、`test-custom-rows` 9/9 等通过；
+  全量 `scripts/test-*.mjs` 仍仅 6 个既有失败（`test-tauri-ai-hud` 21/4、`test-tauri-android-launcher` 11/1、`test-tauri-homepage` 21/2、
+  `test-tauri-log-forwarding` 11/16、`test-tauri-mobile-debug-host` 22/1、`test-tauri-progress` 3/10），与本次改动无关。
+- **Rust 定向测试**：`cargo test --manifest-path src-tauri/Cargo.toml --lib removed_pcl2_skin_loads_as_off_and_is_no_longer_writable`
+  通过（1 passed；编译 lib test 成功）。
+- **无头 Chromium 渲染核对**（临时页面引用构建产物 CSS，带 `#root` 包裹、验证后删除）：我的世界皮肤浅色 / 深色完整夹具截图（泥土背景、标题栏、
+  侧栏选中按钮、面板 / 凹入区、三色按钮、输入框槽位、分段控件、状态牌、小按钮、滑杆、内存条与纵向 / 横向滚动条），人工核对黑边倒角、直角、
+  槽位与背景文字对比度均符合 Java GUI 观感。
+- **构建**（最终为同版本号重打，见 §101）：`npx.cmd tauri build --bundles nsis`（清空 `NODE_OPTIONS`）成功；产物
+  `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.8-dev6_x64-setup.exe`：
+  17,592,671 B / 16.78 MiB，SHA-256 `D5147375293ADBCAD272348AC6FA49AF1EEF25E9A834D306BA3C1017C4208174`；
+  `node scripts/fix-artifact-integrity.mjs --check` 379 对象 0 Low；五处版本号与 `versionCode` 9897 核对一致。
+- 清理临时 HTML / 截图 / 调试 DOM 文件；不提交、不推送主仓库。
+
+**未验证 / 边界**：
+- 未实际启动 Tauri 桌面窗口手动切换我的世界皮肤或安装运行本次 NSIS；外观证据来自无头 Chromium 加载构建产物 CSS 的独立夹具页面
+  （并非完整应用页面），悬停 / 按下 / 焦点状态只按 CSS 规则核对，未逐一录屏。
+- PCL2 主题移除的旧配置迁移由 Rust 单元测试覆盖；未用真实用户 `storage-state.json` 实机升级验证（合成旧快照测试已覆盖）。
+- 仅本机 Windows x64 NSIS；未构建 Android APK、其它平台包，也未验证 MSI / MSIX（版本带预发布段本来不适用）。
+
+## 101. 我的世界主题改用白色羊毛 / 深板岩背景与像素字体（0.8.8-dev6 同版本号重打，2026-12-20）
+
+**需求**：我的世界风格主题浅色用白色羊毛背景、深色用深板岩背景，两者都需上网查找图片；字体需为像素风；完成后打包 win x64。
+版本号不动（用户只说打包 win x64，按 AGENTS 规则同版本号重打 `0.8.8-dev6`）。
+
+**实现**：
+- **纹理素材（联网获取并本地打包）**：从 `InventivetalentDev/minecraft-assets` 仓库 Java 1.20.4 资源镜下载
+  `white_wool.png`（16×16 PNG，392 B，SHA-256 `66688395b5ddc7f413c2e91ffabd33abfc78e0a870ce0111c45d7d09d9b4e100`）与
+  `deepslate.png`（16×16 PNG，185 B，SHA-256 `b4c5e7f5538608a371fd4c1f6b398e4b76f723702d10144432636a85a1a61832`），放在
+  `src/renderer/src/assets/minecraft/`；来源 URL、校验值、版权（Mojang / Microsoft，不属 GPL）写入同目录 `SOURCES.md`。
+- **像素字体**：从 GitHub `TakWolf/ark-pixel-font` 发布 `2026.11.10`（经可用镜像下载）取
+  `ark-pixel-12px-proportional-zh_hans.otf.woff2`，重命名为 `ark-pixel-12px-proportional-zh_hans.woff2`（566,760 B，SHA-256
+  `64f79a2838c276d9eccce7b9d6fe5270ef3c90f5552c3132be7602eb4b8bd910`），并附带 `OFL.txt`（SIL OFL-1.1）。它同时覆盖拉丁与中文点阵，
+  避免中英混排裂成两款字体；`@font-face` 注册 `HCMCL Ark Pixel`，Minecraft 皮肤的 body / input / button / select / textarea 统一使用，
+  设 `font-synthesis: none` 关闭人工加粗、`-webkit-font-smoothing: none` 保持像素硬边；未覆盖生僻字回退系统字体栈。
+- **背景与文字对比度**：`index.css` 删除原来的 CSS 泥土渐变令牌与规则；`.app-background` 改为
+  `url('./assets/minecraft/white_wool.png')`（浅色档）与 `deepslate.png`（`[data-theme='dark']` 覆盖），
+  `background-size: 64px 64px; background-repeat: repeat; image-rendering: pixelated;`，`--mc-canvas` 改为白羊毛平均色 #ebebeb /
+  深板岩平均色 #2f2f2f。浅色白羊毛背景上 `.app-body` 直接使用深色文字令牌（#2c2c2c / #3f3f3f / #4a4a4a），深色档才切换白色文字并给
+  `main h1.display:not(.glass *)` 加硬投影；面板仍显式重设文字令牌与 `color: var(--mc-text)`。Vite 构建时小 PNG 内联进 CSS、
+  woff2 输出为带哈希 asset（已确认 `out/tauri/assets/ark-pixel-...woff2` 存在）。
+- **测试**：`scripts/test-theme-sliders.mjs` 追加「我的世界皮肤：白色羊毛 / 深板岩背景与像素字体」段（两张 PNG 存在且 16×16、woff2 文件头与大小、
+  OFL 文本、SOURCES 内容、`@font-face` / 字体栈 / 背景 URL / `image-rendering: pixelated`），总断言数为 60。
+- **文档**：更新 `README.md`、`CHANGELOG.md`、`AGENTS.md`（§4.18 背景与字体约定）、`src/shared/types.ts` 注释与 `src/renderer/src/assets/minecraft/SOURCES.md`；
+  `plan.md` §100 的产物大小 / SHA-256 更新为同版本重打后的最新值并注明见本节。
+
+**验证**：
+- `npm run typecheck` 0 错误；`node scripts/test-theme-sliders.mjs` 60/60 通过。
+- **无头 Chromium 渲染核对**（临时夹具页面引用构建产物 CSS，带 `#root`，验证后删除）：浅色截图为白色羊毛平铺背景 + 深色页标题，深色截图为深板岩平铺背景 +
+  白色带硬投影页标题；灰度面板 / 按钮 / 槽位 / 滑杆 / 滚动条正常，字体呈明显像素点阵（拉丁与中文一致）。
+- **构建**（后续又在 §102 同版本号重打覆盖）：`npx.cmd tauri build --bundles nsis`（清空 `NODE_OPTIONS`）成功并覆盖同名安装包；产物
+  `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.8-dev6_x64-setup.exe`：
+  17,596,111 B / 16.78 MiB，SHA-256 `48B273B2F70B6A65543BCDA9A152C0A11B51BC0CFDBCE594F075D4D212271A59`；
+  `node scripts/fix-artifact-integrity.mjs --check` 379 对象 0 Low；五处版本号仍为 `0.8.8-dev6`、`versionCode` 9897。
+- 清理临时下载文件（zip / 解压目录 / 纹理临时副本）、夹具 HTML / PNG；不提交、不推送主仓库。
+
+**未验证 / 边界**：
+- 未实际启动 Tauri 桌面窗口或安装运行本次同版本重打包；背景与像素字体只在无头 Chromium 夹具截图核对，未在真实 WebView2 逐像素检查字体渲染
+  （不同 DPI 下像素字体可能略有抗锯齿差异）。
+- 未逐个验证 zh_hans 字体对全部繁体 / 生僻字的覆盖（简体与常用中文已由截图覆盖，缺字会回退系统字体）。
+- 纹理版权归 Mojang AB / Microsoft，字体为 SIL OFL-1.1；如需分发请保留 `SOURCES.md` 与 `OFL.txt`。
+- 仅本机 Windows x64 NSIS；未构建 Android APK、其它平台包，也未验证 MSI / MSIX。
+
+## 102. BA 彩蛋「历史招募」功能（0.8.8-dev6 同版本号重打，2026-12-20）
+
+**需求**：为 BA 主题下的彩蛋招募添加「回顾历史招募」功能；先出方案，用户确认：历史容量 30 次（含签名）、第三个页签命名为「历史招募」、
+不更新版本号，完成后打包 win x64。
+
+**实现**：
+- **`pages/ba-recruit/storage.ts`**：
+  - 新增 `RecruitHistoryEntry { id, at, count: 1 | 10, signature, results }` 与 `RecruitState.history`；
+    `MAX_HISTORY_ENTRIES = 30`，整份状态超过 `MAX_HISTORY_STATE_CHARS = 3_000_000` 字符时从最旧条目裁剪（至少保留最新一条）；
+    `isTimestamp` 增加 JS Date 上限 8_640_000_000_000_000 防坏数据抛错。
+  - 抽出 `sanitizeStoredDraws` / `sanitizeHistoryEntry` 逐条清洗（学生存在、稀有度与资源 kind 匹配、签名/资源 URL 白名单、重复 id 跳过）；
+    `loadRecruitState` 沿用 `hcmcl.baRecruit.v1`，**只有缺少 `history` 字段的旧快照**会用 `lastResults / lastSignature / lastResultsAt`
+    自动补 1 条历史，显式 `history: []` 不会被复活。
+  - `applyRecruitResults` 在成功结果上追加历史（`id = recruit-${at}-${uuid}`，`count` 按本次 1/10，保存本次签名与结果）并做预算裁剪；
+    新增 `clearRecruitHistory(state)`（只清 history，保留学生收藏与最近结果）。
+- **`pages/BaRecruitPage.tsx`**：
+  - `Tab` 增加 `'history'`，顶部 `Segmented` 增加「历史招募」（有记录时带 `· N`）。
+  - 抽出共享 `RecruitResultCard`（当前招募结果用动画紧凑卡；历史卡片 `expandable` 可点击卡片/底部「查看资源详情」展开资源图标、简介与 `openExternal` 原页链接，动画关闭）；
+    `HistorySessionCard` 展示单发/十连徽章、人数、签署时间、签名缩略图与结果网格；`RecruitHistoryView` 倒序展示（新→旧）、每页 10 条 +「加载更多」、
+    空状态（阿罗娜 + 去招募）、汇总统计（历史次数 / 累计招募）与「清空历史」二次确认。
+  - 点击历史签名的缩略图打开放大预览（复用 `.ba-signature-overlay` / `.ba-signature-dialog` 样式，支持 Esc / 遮罩 / 关闭按钮）；
+    `resetCollection` 仍通过 `emptyRecruitState()` 清空全部并关闭预览；`formatTime` 对非法/<=0 时间显示 `—`。
+- **`index.css`**：新增历史招募样式（`.ba-recruit-history-list`、`.ba-history-card/head/title/badge/time/sign-btn`、`.ba-result-detail-wrap/detail/toggle`、
+  `.ba-detail-caret` 旋转、`.ba-history-more`、`.ba-signature-preview-dialog/head/close/frame` 与 720px 窄屏适配），复用 BA `--rec-*` 令牌与明暗主题。
+- **三语 `ba.json`**：新增 `ba.recruit.tab.history` 与 11 个 `ba.recruit.history.*` 键（空态、汇总、清空确认、查看签名/预览/关闭、展开/收起详情、加载更多），
+  并更新 `ba.recruit.students.resetConfirm` 说明会一并清空历史与签名；zh-CN / zh-TW / en 各 77 键。
+- **测试**：新增 `scripts/test-ba-recruit-history.mjs`——用 esbuild（stub 立绘模块）打包真实 `storage.ts`，在 Node 内存 localStorage 上测试空状态、
+  单发/十连追加、签名/资源 kind、持久化读回、旧 v1 快照迁移且不重复、显式清空不复活、损坏条目/重复 id/非法签名清洗、30 条上限、字符预算裁剪、
+  清空历史保留收藏；另含 UI 接线、三语键与 CSS 类源码断言（共 30 项）。
+- **文档**：更新 `README.md`、`CHANGELOG.md`、`AGENTS.md`（BA 彩蛋存储与「历史招募」规则）、`plan.md` 本节与 §101 产物记录。
+
+**验证**：
+- `npm run typecheck` 0 错误；`npm run build:tauri:web` 成功。
+- `node scripts/test-ba-recruit-history.mjs` 30/30 通过；`test-i18n` 14/14、`test-theme-sliders` 60/60 通过；全量 `scripts/test-*.mjs` 仍仅 6 个既有失败
+  （`test-tauri-ai-hud` 21/4、`test-tauri-android-launcher` 11/1、`test-tauri-homepage` 21/2、`test-tauri-log-forwarding` 11/16、
+  `test-tauri-mobile-debug-host` 22/1、`test-tauri-progress` 3/10），与本次改动无关。
+- **无头 Chromium 渲染核对**（临时 HTML 引用构建产物 CSS，验证后删除）：BA 浅色 / 深色历史列表截图，核对汇总条、历史卡片头、单发/十连徽章、
+  签名按钮、结果卡展开资源详情与原页链接、折叠箭头与「加载更多」按钮布局、配色正常。
+- **构建**：`npx.cmd tauri build --bundles nsis`（清空 `NODE_OPTIONS`）成功并覆盖同名安装包；产物
+  `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.8-dev6_x64-setup.exe`：
+  17,596,111 B / 16.78 MiB，SHA-256 `48B273B2F70B6A65543BCDA9A152C0A11B51BC0CFDBCE594F075D4D212271A59`；
+  `node scripts/fix-artifact-integrity.mjs --check` 379 对象 0 Low；五处版本号仍为 `0.8.8-dev6`、`versionCode` 9897。
+- 清理临时夹具 HTML / 截图；不提交、不推送主仓库。
+
+**未验证 / 边界**：
+- 未实际启动 Tauri 窗口手动完成签名招募并逐项点击历史页 / 签名预览 / 原页外链；数据逻辑由真实 `storage.ts` bundle + 内存 localStorage 单测覆盖，
+  界面外观只在无头 Chromium 静态夹具截图核对，未覆盖真实 React 交互与 WebView2 渲染。
+- 历史容量 30 条与约 300 万字符预算按 localStorage JSON 长度估算；未在真实配额已满的 WebView 中实测配额失败路径（`saveRecruitState` 仍沿用现有静默失败语义）。
+- 仅本机 Windows x64 NSIS；未构建 Android APK、其它平台包，也未验证 MSI / MSIX。

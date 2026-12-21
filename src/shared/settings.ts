@@ -58,7 +58,7 @@ export const SKIN_LOCKS: Partial<Record<SkinId, { accent?: boolean; background?:
   winui2: { accent: true, background: true },
   winui3: { accent: true, background: true },
   win10: { background: true },
-  pcl2: { accent: true, background: true },
+  ba: { accent: true, background: true },
   tui: { accent: true, background: true }
 }
 
