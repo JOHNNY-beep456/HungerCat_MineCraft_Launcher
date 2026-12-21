@@ -3441,6 +3441,7 @@ CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64�
   `gh release view` / `gh api .../releases/latest` 确认 `tag_name: v0.8.8`、`draft: false`、`prerelease: false`、
   `published_at: 2026-12-21T10:24:56Z`、25 个产物、Latest。临时 notes 文件已删除。
 - Release 地址：`https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/releases/tag/v0.8.8`。
+- 后续按用户要求精简 Release 正文：删除「说明」与「产物」两节，只保留 `## 0.8.8 更新日志` 与 5 条更新日志（已通过 GitHub API 核对 body）。
 
 **验证**：
 - 提交前：`npm run typecheck` 0 错误；`npm run build:tauri:web` 成功；`test-theme-sliders` 60/0、`test-i18n` 14/0、
