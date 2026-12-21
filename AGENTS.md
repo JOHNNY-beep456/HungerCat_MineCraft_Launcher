@@ -1063,6 +1063,9 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
     `[hidden] { display: none }`，导致开发者后台登录成功后 `#boot` 仍显示「正在检查登录状态…」。`base.css` 已有
     `[hidden] { display: none !important; }`（勿删）；另外 `pages/developers.css` 的 `#panel { margin-top: var(--space-5); }`
     保证账号卡片与下方工具栏 /「新建插件」按钮之间留有间距。
+14. **直接循环输出的相邻按钮要留间隙**：首页「所有平台与安装包」里 `.download-all p .btn` 是 PHP 循环紧挨着输出的，
+    模板没有空白节点、`.btn` 也没有外边距会粘在一起；已在 `pages/home.css` 给 `.download-all p .btn` 加
+    `margin: 0 8px 8px 0`（last-child 去右外边距）。同类循环输出按钮用 `.cluster` 或显式 margin。
 
 ---
 
