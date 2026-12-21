@@ -1059,6 +1059,10 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
     纵向溢出 1px，Windows 上一旦滚动条为默认样式就会出现一条带上下箭头的纵向滚动条（用户截图报过）。
     `components.css` 的 `.tabs` 已加 `overflow-y: hidden`、`padding-bottom: 1px` 容纳选中下划线，并隐藏窄屏横向滚动条
     （`scrollbar-width: none` + `::-webkit-scrollbar`）。同类 `overflow-x: auto` 容器同理。
+13. **登录检查 / 加载提示必须能被 `hidden` 隐藏**：作者样式的 `.loading { display: inline-flex }` 会压过浏览器默认的
+    `[hidden] { display: none }`，导致开发者后台登录成功后 `#boot` 仍显示「正在检查登录状态…」。`base.css` 已有
+    `[hidden] { display: none !important; }`（勿删）；另外 `pages/developers.css` 的 `#panel { margin-top: var(--space-5); }`
+    保证账号卡片与下方工具栏 /「新建插件」按钮之间留有间距。
 
 ---
 
