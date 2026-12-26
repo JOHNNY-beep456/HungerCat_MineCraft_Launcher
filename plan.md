@@ -3587,4 +3587,5 @@ CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64�
 
 **全平台构建 / 发版**：
 - 通过推送标签 `v0.8.9` 触发 `.github/workflows/build-tauri.yml`：Windows x64 / x86 / arm64（NSIS、MSI、便携 ZIP、MSIX + 自签证书）、Linux x86_64 / aarch64（deb / AppImage）与 armv7l（deb）、macOS x86_64 / aarch64（dmg）。
-- 工作流汇总 Draft Release，核对产物与 Release 正文（仅保留 `0.8.9` 更新日志条目）后发布为正式 Release。执行结果待回填。
+- 工作流 run `51931770377` 全部成功（2026-12-26）：Windows x64 / x86 / arm64、Linux x86_64 / aarch64 / armv7l、macOS x86_64 / aarch64 与 Draft Release 汇总均通过；产物共 25 个，覆盖 NSIS / MSI / 便携 ZIP / MSIX + 证书、deb / AppImage、dmg（商店上传包不进入 Release）。
+- Draft Release `v0.8.9` 已核对并发布为正式 Latest Release：`https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/releases/tag/v0.8.9`（发布时间 2026-12-26T10:36:37Z）；Release 正文只保留 `0.8.9` 更新日志条目。文档回填提交单独推送 `main`，不移动 `v0.8.9` 标签。
