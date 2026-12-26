@@ -6,6 +6,7 @@ import { useApp } from '../../store'
 import { Button, Icon, Markdown, ProgressBar } from '../../components/ui'
 import { Row, Section } from './parts'
 import { AutoFields } from './AutoSection'
+import { unlockBaRecruit } from '../ba-recruit/unlock'
 
 /**
  * 「公告 & 更新」板块：原「公告」与「更新」两个板块合并为一节。
@@ -15,9 +16,9 @@ import { AutoFields } from './AutoSection'
  * 由 `AutoFields` 顺序渲染；当前版本与手动检查 / 下载是这里手工绘制的部分。
  */
 export function UpdateSection(): JSX.Element {
-  const { settings, t, requestNavigate } = useApp()
+  const { settings, t } = useApp()
   const isBaTheme = settings.experimental === 'ba' && settings.mode !== 'minimal'
-  /** BA 主题彩蛋：版本号 2 秒内连续点击 7 次进入招募页。 */
+  /** BA 主题彩蛋：版本号 2 秒内连续点击 7 次永久解锁抽卡菜单项。 */
   const eggClicksRef = useRef(0)
   const eggResetTimerRef = useRef<number | null>(null)
   const [appVersion, setAppVersion] = useState('')
@@ -52,7 +53,7 @@ export function UpdateSection(): JSX.Element {
     []
   )
 
-  /** 仅 BA 主题生效：连续点击版本号 7 次打开隐藏的夏莱招募彩蛋页。 */
+  /** 仅 BA 主题生效：连续点击版本号 7 次永久添加「抽卡」菜单项。 */
   const handleVersionClick = (): void => {
     if (!isBaTheme) return
     eggClicksRef.current += 1
@@ -60,7 +61,7 @@ export function UpdateSection(): JSX.Element {
     if (eggClicksRef.current >= 7) {
       eggClicksRef.current = 0
       eggResetTimerRef.current = null
-      requestNavigate('ba-recruit')
+      unlockBaRecruit()
       return
     }
     eggResetTimerRef.current = window.setTimeout(() => {
@@ -197,7 +198,7 @@ export function UpdateSection(): JSX.Element {
                 <div className="mb-1 flex items-center justify-between text-[13px]">
                   <span className="font-medium">
                     {updateStatus === 'done'
-                      ? t('settings.update.done')
+                      ? t(updateResult.latest.kind === 'portable' ? 'settings.update.restartingPortable' : 'settings.update.done')
                       : t('settings.update.downloadingVersion', { v: updateResult.latest.version })}
                   </span>
                   {updateProgress && <span className="chip">{updateProgress.percent}%</span>}
@@ -208,7 +209,7 @@ export function UpdateSection(): JSX.Element {
                     {formatBytes(updateProgress.currentBytes)} / {formatBytes(updateProgress.totalBytes)}
                   </div>
                 )}
-                {updateStatus === 'done' && (
+                {updateStatus === 'done' && updateResult.latest.kind !== 'portable' && (
                   <>
                     <div className="mt-2 flex items-center gap-2">
                       <Button size="sm" variant="primary" icon="box" onClick={() => updatePath && void window.api.shell.openPath(updatePath)}>
@@ -286,7 +287,9 @@ export function UpdateSection(): JSX.Element {
                     {t('settings.common.cancel')}
                   </Button>
                   <Button variant="primary" className="flex-1" icon="check" onClick={() => void confirmPending()}>
-                    {ACTION_LABEL[updateAction(pendingUpdate)]}
+                    {updateAction(pendingUpdate) === 'downloadAndRun' && pendingUpdate.kind === 'portable'
+                      ? t('settings.update.action.downloadAndReplacePortable')
+                      : ACTION_LABEL[updateAction(pendingUpdate)]}
                   </Button>
                 </div>
               </motion.div>

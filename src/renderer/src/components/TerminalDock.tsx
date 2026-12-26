@@ -1,8 +1,8 @@
-import { useApp } from '../store'
+import { activeGameDir, useApp } from '../store'
 
 /**
  * TUI 主题在窗口最底下固定的一行提示符：
- *   `PS C:\Users\名字>` 加一个闪烁的方块光标，名字取当前登录的账号，未登录时为 `user`。
+ *   `PS <当前游戏目录>>` 加一个闪烁的方块光标，与命令行实际操作目录一致。
  *
  * 它是**可点击的**：点一下进入纯命令行模式（CommandConsole 覆盖内容区），
  * 在命令行里输入 `help` / `/?` 看命令指南、`gui` 返回正常的 TUI 界面。
@@ -11,9 +11,9 @@ import { useApp } from '../store'
  * 移动端与极简模式不渲染（极简下皮肤被强制回默认，TUI 观感本就不生效）。
  */
 export function TerminalDock({ onOpenConsole }: { onOpenConsole: () => void }): JSX.Element | null {
-  const { settings, selectedAccount, t } = useApp()
+  const { settings, t } = useApp()
   if (settings.experimental !== 'tui') return null
-  const user = selectedAccount?.name?.trim() || 'user'
+  const location = activeGameDir(settings)
   const label = t('terminal.dockTitle')
   return (
     <button
@@ -23,7 +23,7 @@ export function TerminalDock({ onOpenConsole }: { onOpenConsole: () => void }): 
       aria-label={label}
       onClick={onOpenConsole}
     >
-      <span className="tui-prompt-path">PS C:\Users\{user}&gt;</span>
+      <span className="tui-prompt-path">PS {location}&gt;</span>
       <span className="tui-cursor" />
     </button>
   )

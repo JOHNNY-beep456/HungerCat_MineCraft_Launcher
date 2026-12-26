@@ -742,9 +742,9 @@ function SkinThemeRow(): JSX.Element {
           options={[
             { value: 'off', label: t('settings.skin.flat') },
             { value: 'mica', label: t('settings.row.mica') },
-            // 液态玻璃 / 模糊玻璃暂不可选：在主题列表中置灰，避免用户误选。
-            { value: 'mac', label: t('settings.row.mac'), disabled: true },
-            { value: 'frosted', label: t('settings.row.frosted'), disabled: true },
+            // 两种玻璃共用背景，区别仅为表面材质。
+            { value: 'mac', label: t('settings.row.mac') },
+            { value: 'frosted', label: t('settings.row.frosted') },
             { value: 'material', label: t('settings.row.material') },
             { value: 'github', label: t('settings.row.github') },
             { value: 'winui3', label: t('settings.row.winui3') },

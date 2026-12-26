@@ -4,7 +4,7 @@ import { effectiveNavPosition } from '@shared/settings'
 import { AppProvider, useApp } from './store'
 import { RuntimeProvider, useRuntime } from './runtime'
 import { TitleBar } from './components/TitleBar'
-import { Sidebar, TopNav, type PageId } from './components/Sidebar'
+import { isPageVisible, Sidebar, TopNav, type PageId } from './components/Sidebar'
 import { JavaPrompt } from './components/JavaPrompt'
 import { PlatformBlockedNotice } from './components/PlatformBlockedNotice'
 import { HomepageSession } from './components/HomepageSession'
@@ -16,6 +16,7 @@ import { ModpackImportDialog } from './components/ModpackImportDialog'
 import { SecurityBlockedOverlay } from './components/SecurityBlockedOverlay'
 import { SecurityEngineNotice } from './components/SecurityEngineNotice'
 import { CursorGlow } from './components/CursorGlow'
+import { LiquidGlassLight } from './components/LiquidGlassLight'
 import { TerminalDock } from './components/TerminalDock'
 import { CommandConsole } from './components/CommandConsole'
 import { BaThemeDecor } from './components/BaThemeDecor'
@@ -26,7 +27,6 @@ import { Win10Desktop } from './components/Win10Desktop'
 import { FileManager } from './components/FileManager'
 import { Button, Icon, Markdown, ProgressBar } from './components/ui'
 import { renderPage, LazyInstanceManagePage, PageFallback, type ResourcePreset } from './pages/router'
-import { bakeBlobTextures, clearBlobTextures } from './blob-texture'
 import { markBootReady } from './startup'
 
 function Shell(): JSX.Element {
@@ -156,13 +156,13 @@ function Shell(): JSX.Element {
     }
   }, [reloadAccounts])
 
-  // 本地模式：资源下载 / 进度 / 关于均不展示，切换后自动退回首页
+  // 页面变为不可见时退回首页（包含本地模式入口、关闭联机 / AI，以及离开 BA 主题）。
   useEffect(() => {
-    if (settings.mode === 'local' && (page === 'resources' || page === 'downloads' || page === 'about' || page === 'chat')) {
+    if (!isPageVisible(settings, page)) {
       setManagingId(null)
       setPage('home')
     }
-  }, [settings.mode, page])
+  }, [settings.mode, settings.experimental, settings.enableMultiplayer, settings.aiEnabled, page])
 
   // 实验性 Win10 桌面整块替换外壳（侧栏 / 标题栏 / 玻璃背景），
   // 液态玻璃只是皮肤，外壳保持不变。
@@ -172,7 +172,6 @@ function Shell(): JSX.Element {
   // 「底部横向导航 + 全屏内容」，不受桌面端「导航栏位置」设置影响。
   const mobile = window.api.platform === 'android' || window.api.platform === 'ios'
   const desktop = !mobile && !minimal && settings.experimental === 'win10'
-  const frosted = !minimal && settings.experimental === 'frosted'
   // 与设置页共用生效值，保证导航位置的显示与实际布局一致；移动端强制底部导航。
   const navPosition = mobile ? 'bottom' : effectiveNavPosition(settings)
 
@@ -181,32 +180,6 @@ function Shell(): JSX.Element {
   useEffect(() => {
     if (settings.experimental !== 'tui' || settings.mode === 'minimal') setCommandConsoleOpen(false)
   }, [settings.experimental, settings.mode])
-
-  // 「模糊玻璃」：把 90px 模糊一次性烘焙成贴图（详见 blob-texture.ts）。
-  // 不烘焙时每帧都要重算整层模糊，实测只有 ~14fps。
-  // 放在 useEffect（绘制之后）：首帧先用 CSS 的 filter: blur(90px) 兜底——模糊从第一帧
-  // 就在；随后烘焙好的贴图（已预解码）无缝替换，不会出现「模糊迟迟不出现」或闪一下。
-  // 依赖背景预设（配色随预设变化）与窗口宽度（模糊半径按像素换算）。
-  useEffect(() => {
-    if (!frosted) {
-      clearBlobTextures()
-      return
-    }
-    void bakeBlobTextures()
-    let timer = 0
-    const onResize = (): void => {
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => void bakeBlobTextures(), 300)
-    }
-    window.addEventListener('resize', onResize)
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('resize', onResize)
-    }
-  }, [frosted, settings.background])
-
-  // 退出应用 / 卸载时清掉贴图与开关，避免污染 DOM 上的残留变量。
-  useEffect(() => () => clearBlobTextures(), [])
 
   // 安全拦截：命中危险代码时强制系统全屏（连 Windows 任务栏一起盖住），
   // 关闭提示后由主进程按拦截前记住的状态精确还原（桌面模式的全屏不会被退掉）。
@@ -237,16 +210,8 @@ function Shell(): JSX.Element {
           <Win10Desktop />
         ) : (
           <>
-            {/* 装饰光斑只在实验性「模糊玻璃」下渲染：它会配合玻璃磨砂一起还原
-                优化前的重特效外观（90px 模糊 + 漂移动画，开销较高）。极简模式下不渲染。 */}
+            {/* 两种玻璃共用背景，材质差异由主题 CSS 表达。 */}
             <div className="app-background" aria-hidden>
-              {frosted && (
-                <>
-                  <div className="blob blob-1" />
-                  <div className="blob blob-2" />
-                  <div className="blob blob-3" />
-                </>
-              )}
               {!minimal && settings.experimental === 'ba' && <BaThemeDecor home={page === 'home'} />}
             </div>
 
@@ -322,6 +287,7 @@ function Shell(): JSX.Element {
             <DownloadOrb onNavigate={navigate} />
             {/* 触摸屏没有指针，光晕只会白耗一次全屏合成。 */}
             {!mobile && <CursorGlow />}
+            {!mobile && <LiquidGlassLight />}
           </>
         )}
 
@@ -456,7 +422,9 @@ function Shell(): JSX.Element {
                         </span>
                       )}
                     </h2>
-                    <p className="caption">{t('shell.update.subtitle')}</p>
+                    <p className="caption">
+                      {t(launcherUpdateNotice.kind === 'portable' ? 'shell.update.subtitlePortable' : 'shell.update.subtitle')}
+                    </p>
                   </div>
                 </div>
                 {launcherUpdateNotice.notes?.trim() && (
@@ -476,7 +444,7 @@ function Shell(): JSX.Element {
                 ) : updPhase === 'done' ? (
                   <div className="flex flex-col gap-3">
                     <div className="caption" style={{ color: 'var(--fill-success)' }}>
-                      {t('shell.update.done')}
+                      {t(launcherUpdateNotice.kind === 'portable' ? 'shell.update.donePortable' : 'shell.update.done')}
                     </div>
                     <Button className="flex-1" onClick={dismissLauncherUpdateNotice}>
                       {t('shell.update.close')}
@@ -494,7 +462,7 @@ function Shell(): JSX.Element {
                         {t('shell.update.later')}
                       </Button>
                       <Button variant="primary" className="flex-1" icon="download" onClick={() => void installUpdate()}>
-                        {t('shell.update.goUpdate')}
+                        {t(launcherUpdateNotice.kind === 'portable' ? 'shell.update.goUpdatePortable' : 'shell.update.goUpdate')}
                       </Button>
                     </div>
                   </>

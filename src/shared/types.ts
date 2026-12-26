@@ -1168,6 +1168,8 @@ export interface UpdateInfo {
   /** 便携版（单文件 exe）下载地址；旧服务端没有此字段。 */
   portableUrl?: string
   portableFilename?: string
+  /** 服务端产物的包类型（nsis / msi / portable / dmg / appimage / deb / rpm / apk）；旧服务端无此字段。 */
+  kind?: string
   /** 更新说明，可选。 */
   notes?: string
   /** 发布时间（epoch ms），可选。 */

@@ -1,8 +1,10 @@
 import { motion } from 'motion/react'
+import { useSyncExternalStore } from 'react'
 import { Icon, Avatar } from './ui'
 import { useApp } from '../store'
 import { useRuntime } from '../runtime'
 import { useHomepageProbe } from '../pages/customhome/probe'
+import { isBaRecruitUnlocked, subscribeBaRecruitUnlock } from '../pages/ba-recruit/unlock'
 
 export type PageId =
   | 'home'
@@ -16,7 +18,7 @@ export type PageId =
   | 'settings'
   | 'feedback'
   | 'about'
-  /** BA 主题彩蛋页：不在 NAV 中露出，仅由设置页版本号连点 7 次跳转。 */
+  /** BA 主题抽卡页：彩蛋永久解锁后仅在 BA 主题下显示。 */
   | 'ba-recruit'
 
 /** 侧栏条目；实验性 Win10 桌面也用它生成桌面图标与开始菜单。
@@ -32,7 +34,8 @@ export const NAV: Array<{ id: PageId; label: string; icon: string }> = [
   { id: 'accounts', label: '账号', icon: 'user' },
   { id: 'settings', label: '设置', icon: 'settings' },
   { id: 'feedback', label: '反馈', icon: 'message' },
-  { id: 'about', label: '关于', icon: 'info' }
+  { id: 'about', label: '关于', icon: 'info' },
+  { id: 'ba-recruit', label: '抽卡', icon: 'box' }
 ]
 
 /**
@@ -43,8 +46,15 @@ export const NAV: Array<{ id: PageId; label: string; icon: string }> = [
  *   - 本地模式：隐藏依赖联网的「资源下载 / 进度 / 关于」；
  *   - 联机：实验性功能，默认隐藏，仅在设置里主动开启后才出现。
  */
-export function visibleNav(settings: { mode: string; enableMultiplayer: boolean; aiEnabled: boolean }): typeof NAV {
+export function visibleNav(
+  settings: { mode: string; enableMultiplayer: boolean; aiEnabled: boolean; experimental?: string },
+  baRecruitUnlocked = isBaRecruitUnlocked()
+): typeof NAV {
   return NAV.filter((n) => {
+    if (
+      n.id === 'ba-recruit' &&
+      (settings.experimental !== 'ba' || settings.mode === 'minimal' || !baRecruitUnlocked)
+    ) return false
     if (settings.mode === 'local' && (n.id === 'resources' || n.id === 'downloads' || n.id === 'about' || n.id === 'chat')) {
       return false
     }
@@ -56,7 +66,7 @@ export function visibleNav(settings: { mode: string; enableMultiplayer: boolean;
 
 /** 某个页面当前是否可见（供路由兜底：不可见时退回主页）。 */
 export function isPageVisible(
-  settings: { mode: string; enableMultiplayer: boolean; aiEnabled: boolean },
+  settings: { mode: string; enableMultiplayer: boolean; aiEnabled: boolean; experimental?: string },
   page: PageId
 ): boolean {
   return visibleNav(settings).some((n) => n.id === page)
@@ -75,7 +85,8 @@ export function Sidebar({
   const { accounts, selectedAccount, settings, homepageUpdates, t } = useApp()
   const { downloads } = useRuntime()
   const probe = useHomepageProbe()
-  const nav = visibleNav(settings)
+  const baRecruitUnlocked = useSyncExternalStore(subscribeBaRecruitUnlock, isBaRecruitUnlocked, () => false)
+  const nav = visibleNav(settings, baRecruitUnlocked)
   // 主页联网核对不再弹窗：图标闪烁就是状态——闪=正在核对，持续闪=需要用户处理。
   const homePulsing = !!settings.homepageId && (probe.phase === 'checking' || probe.phase === 'attention')
   const homeTitle =
@@ -179,7 +190,8 @@ export function TopNav({
   const { accounts, selectedAccount, settings, homepageUpdates, t } = useApp()
   const { downloads } = useRuntime()
   const probe = useHomepageProbe()
-  const nav = visibleNav(settings)
+  const baRecruitUnlocked = useSyncExternalStore(subscribeBaRecruitUnlock, isBaRecruitUnlocked, () => false)
+  const nav = visibleNav(settings, baRecruitUnlocked)
   const homePulsing = !!settings.homepageId && (probe.phase === 'checking' || probe.phase === 'attention')
   const homeTitle =
     !homePulsing ? undefined : probe.phase === 'checking' ? t('ch.checking') : t('ch.needsConfirm')

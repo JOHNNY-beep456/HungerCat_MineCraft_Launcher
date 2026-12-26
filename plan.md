@@ -1,5 +1,7 @@
 # HCMCL / HCMCLL 进度与接续计划
 
+> 2026-12-24：服务端公开页与管理后台对齐启动器默认主题（实色表面、细描边、`#0a84ff` 主色、Segoe UI 字体、12px 控件 / 24px 卡片圆角）。部署替换文件：`server/assets/tokens.css`、`server/assets/base.css`、`server/assets/components.css`、`server/assets/pages/home.css`、`server/assets/flat.css`、`server/pages/shell.php`、`server/admin/index.html`。已做 PHP 语法、CSS 预览计算样式与 diff 空白检查；未在真实站点浏览器中人工验收。
+
 > 更新时间：2026-11-27，Asia/Shanghai（UTC+08:00）。此前迁移、真实 Electron 覆盖安装及用户数据补迁记录见第 1–29 节；HUD 阴影、AI 悬浮球与 `0.8.0-dev2` 见第 30 节；`0.8.0-dev3` 的三项修复见第 33–35 节；实例遍历预算与资源扫描降级、液态玻璃与中文安装器、后端三语文案、小文件下载与安装白名单、全链路下载瓶颈、可更新分栏批量更新、首次入库与三系统打包见第 36–42 节；**Android 全链路见第 43–55 节**（43 打通与 x86 出包、44 路径误判、47 平台边界、48 内置运行时、49 图形层、50 触控层、51 移动端启动尺寸、52 卡住可观测性与运行时调研、53 多 Java 运行时、54 启动参数与布局管理、55 游戏内输入与运行时管理）；**0.8.0 正式版与三平台打包见第 56 节**（本节另有同号「PE 版独立目录」小节，编号重复未调整），Store 提交参数与文档同步见第 57 节，**启动速度优化与 `0.8.1-dev1` 见第 58 节**，
 页面级按需加载与 Windows x64 出包见第 59 节，外壳整体下移的显示修复（`0.8.1-dev2`）见第 60 节，**背景色自定义与 `0.8.2-dev1` 见第 61 节，启动检查移入载入界面（`0.8.2-dev2`）见第 62 节，`0.8.2` 正式版与全平台 CI / MSIX 流水线见第 63 节，**Microsoft Store 上架链路与 `0.8.3` 见第 64 节，
 0.8.2 三架构 Windows 安装包的本地交叉编译见第 65 节**。**当前版本 `0.8.4-hotfix1`（versionCode 9881；`0.8.4` 见第 74/75 节，实例启动修复与发版见第 77/78 节）**；`v0.8.2` 标签的 CI 已跑通（run 46086149263，22 分钟），
@@ -3454,3 +3456,135 @@ CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64�
   仅验证 CI 全绿与产物清单（25 项）。
 - Android 本轮未出 APK，`versionCode` 9898 仅登记；CE 版未同步。
 - 文档回填提交（本节）在 Release 发布之后单独推送，不移动 `v0.8.8` 标签。
+
+## 104. 修复便携版自动更新并升级 0.8.9-dev1（2026-12-22）
+
+**需求**：修复便携版更新时下载到 NSIS / MSI 安装包而非替换便携版文件的问题；版本号升至 `0.8.9-dev1` 并打包 Windows x64。
+
+**实现**：
+- **便携产物选择（`src-tauri/src/services.rs`）**：`selected_update(remote, target, portable)` 新增 `portable` 参数；Windows 便携版只挑 `kind="portable"` 且 `.zip` 的产物，没有便携 ZIP 返回 `None`（不误选安装包），安装版仍按 `artifact_rank` 选 NSIS / MSI。`update_call` 用后端 `settings["portable"]` 判定；`update:downloadAndRun` 校验请求产物与 `selected_update` 结果一致后才下载。
+- **便携 ZIP 安全提取**：`extract_portable_payload` 复核文件大小与 SHA-256，限制 64 条目 / 512 MiB，拒绝路径穿越、符号链接、非 `MZ` 主程序，仅解出 `hcmcl-tauri.exe`、`portable.flag`、`easytier/easytier-core.exe`、`easytier/easytier-cli.exe`（允许一层顶层目录）到缓存目录 `portable-payload/`；失败清理暂存。
+- **外部进程替换**：`replace_portable_update` 校验当前 `portable.flag` 为普通文件后，用隐藏的 `powershell.exe -EncodedCommand` 等待当前 PID 退出（120 秒超时不改文件），逐个复制到目标目录 `.hcmcl-new` 临时文件再用 `File.Replace` 替换（失败回退覆盖复制），保留 `.hcmcl-old` 备份，任一失败反向回滚；成功后启动新 `hcmcl-tauri.exe` 并清理暂存 / ZIP / 空缓存目录。只替换白名单文件，保留 `HCMCL/`、`.minecraft/` 与其它用户文件。调度成功后延时 500ms 调用 `desktop_shell::exit` 走正常退出清理链，不强制杀进程。
+- **前端**：`src/shared/types.ts` 的 `UpdateInfo` 补 `kind?: string`；`App.tsx` 更新弹窗与 `pages/settings/UpdateSection.tsx` 按 `kind === 'portable'` 显示便携文案、完成后不再显示「立即安装」打开 ZIP 按钮；三语 `core.json` / `shell.json` 新增 `settings.update.action.downloadAndReplacePortable`、`settings.update.restartingPortable`、`shell.update.subtitlePortable`、`shell.update.goUpdatePortable`、`shell.update.donePortable`。
+- **版本**：五处版本升至 `0.8.9-dev1`（`package.json`、`package-lock.json` 两处、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock`），Android `versionCode` 9898 → **9899**。
+- **文档**：更新 `README.md`（仅介绍 + 最新版日志）、`CHANGELOG.md`、`AGENTS.md`（当前版本行、新增 §4.19）。
+
+**验证**：
+- `cargo test --manifest-path src-tauri/Cargo.toml --lib portable`：6/6 通过（产物选择、脚本转义/回滚字符串、白名单提取、路径穿越/非 MZ/缺标记拒绝）。
+- `npm run typecheck` 0 错误；`npm run build:tauri:web` 成功；`test-theme-sliders` 60/0、`test-i18n` 14/0、`test-ba-recruit-history` 30/0、`test-msix-store` 33/0；全量 `scripts/test-*.mjs` 仍仅 6 个既有失败项（`test-tauri-ai-hud`、`test-tauri-android-launcher`、`test-tauri-homepage`、`test-tauri-log-forwarding`、`test-tauri-mobile-debug-host`、`test-tauri-progress`）。
+- PowerShell 生成脚本通过 Windows PowerShell 5.1 `Parser::ParseFile` 语法检查；并在临时目录用假 PID 与无害 `where.exe` 作为替身跑通替换脚本（替换 4 个白名单文件、保留 `HCMCL/` 与 `.minecraft/`、无备份/临时文件残留、清理暂存与缓存目录），临时目录已删除。
+- **构建**：`npx.cmd tauri build --bundles nsis`（清空 `NODE_OPTIONS`）成功；产物
+  `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.9-dev1_x64-setup.exe`：
+  17,575,820 B / 16.76 MiB，SHA-256 `fff5ac8073ca631db4e3932b1c9addbccfc7199d306afa96571cc8a9d543bd76`；
+  `node scripts/fix-artifact-integrity.mjs --check` 379 个对象 / 0 Low。
+
+**未验证 / 边界**：
+- 未在真实 Windows 便携版（带 `portable.flag`、`HCMCL/`、`.minecraft/` 的 0.8.8 目录）上端到端点击更新并等待进程退出、替换、重启；真实进程退出清理链、文件占用重试、中文/空格路径、杀软拦截与回滚失败分支均未实机验证，仅通过源码单测、PowerShell 语法检查与无害替身的临时替换脚本执行覆盖。
+- 未在本机生成 0.8.9-dev1 便携 ZIP（本轮仅按要求打包 Windows x64 NSIS），也未构建 Android APK、MSI / MSIX 或其它平台；线上更新接口对便携版的选择需在发布带便携 ZIP 的版本后实测。
+- 便携版更新依赖服务端发布记录同时提供 `kind="portable"` 的 `.zip`；缺失时客户端显示无可用更新，不会回退安装包。
+
+## 105. 液态玻璃 / 模糊玻璃材质与性能整理（2026-12-22）
+
+**实现**：
+- 重新开放 `mac` 液态玻璃与 `frosted` 模糊玻璃主题；两者共用 `.app-background` 的预设、壁纸和自定义背景，不再由模糊玻璃单独生成漂移光斑或整窗遮罩。
+- 液态玻璃改为不铺满面板的独立细镜边、明暗底片与高对比文字令牌；控件不再引用不存在的 SVG 折射滤镜，也不重复叠加大面积背景模糊。
+- 删除旧的 `blob-texture.ts` 烘焙链路及对应 CSS 残留；嵌套玻璃表面复用父层材质，避免滚动时重复 backdrop 合成；保留 `prefers-reduced-transparency`、`prefers-contrast` 与 `prefers-reduced-motion` 降级。
+
+**验证**：
+- `npm run typecheck` 通过；`test-theme-sliders.mjs` 60/0；`test-i18n.mjs` 14/0；`npm run build:tauri:web` 通过。
+- 浏览器 CSS 夹具确认浅色液态玻璃的标题、正文、说明文字和嵌套表面可读；该夹具已在验证后删除。
+- 全量脚本仍有 6 个既有失败（`test-tauri-ai-hud`、`test-tauri-android-launcher`、`test-tauri-homepage`、`test-tauri-log-forwarding`、`test-tauri-mobile-debug-host`、`test-tauri-progress`），与本次主题 CSS 无关，未将其改写为通过。
+- `npx.cmd tauri build --bundles nsis`（清空 `NODE_OPTIONS`）成功；产物
+  `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.9-dev1_x64-setup.exe`：
+  17,574,412 B / 16.76 MiB，SHA-256 `f0a5fe86b1f3bb2195bc8c250f49ce7e5cf57501b23f0a9f99eef0a24c175e39`；
+  `node scripts/fix-artifact-integrity.mjs --check` 为 379 个对象 / 0 Low。
+
+**边界**：
+- 尚未在真实 Tauri WebView2 中完成逐主题人工视觉与滚动帧率验收；浏览器夹具只能证明 CSS 计算与静态外观，不等同于真实产品验收。
+
+## 106. TUI 命令行交互对齐 PowerShell 并升级 0.8.9-dev2（2026-12-22）
+
+**实现**：
+- `CommandConsole` 增加 PowerShell / PSReadLine 风格的编辑交互：Ctrl+C 清空当前输入、Esc 取消编辑、Ctrl+L 清屏。
+- 增加 Tab 补全内置命令；在 `page` 命令后补全当前可见页面；多候选时在输出区列出候选，不改变焦点或隐式执行命令。
+- 保留现有上下箭头历史、Enter 提交、`help` / `gui` / `page` / `versions` / `launch` / `clear` 业务逻辑；Ctrl+C 不伪造停止游戏。
+- 版本五处更新为 `0.8.9-dev2`，Android `versionCode` 9899 → 9900。
+
+**验证 / 构建**：
+- `npm run typecheck`、`node scripts/test-i18n.mjs` 通过。
+- Windows x64 NSIS：`npx.cmd tauri build --bundles nsis`（清空 `NODE_OPTIONS`）。
+
+## 107. TUI PowerShell 提示符显示当前工作目录并升级 0.8.9-dev3（2026-12-22）
+
+**实现**：
+- 底部提示行与命令输入行统一使用 `PS ${activeGameDir(settings)}>`，不再把所选账号名拼成 `C:\Users\...` 并误当成当前目录。
+- 提示路径跟随当前选中的版本目录；默认便携路径使用设置中的绝对派生路径，与 `launch` 实际传入的 `gameDir` 一致。输入框紧跟提示符，命令回显也使用同一提示符。
+- 五处版本号更新为 `0.8.9-dev3`，Android `versionCode` 9900 → 9901。
+
+**验证 / 构建**：
+- `npm run typecheck`、`node scripts/test-i18n.mjs`（14/0）、`node scripts/fix-artifact-integrity.mjs --check`（379 项 / 0 Low）及 `git diff --check` 通过。
+- Windows x64 NSIS 构建成功。产物 `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.9-dev3_x64-setup.exe`：17,582,096 B / 16.77 MiB，SHA-256 `e45c552c94328945d41caebc5635e208059bd0558f650f430eff24a59fde2b73`。
+
+**边界**：
+- 未在真实 Tauri WebView2 中人工确认提示符视觉和超长目录显示；当前验证覆盖 TypeScript 类型、i18n、构建及文件完整性。
+
+## 108. BA 彩蛋永久解锁“抽卡”菜单项（保持 0.8.9-dev3，2026-12-22）
+
+**实现**：
+- 版本号连续点击彩蛋仍要求 BA 非极简模式下 2 秒内点击 7 次；触发后将 `hcmcl.baRecruit.unlocked.v1=1` 写入 `localStorage`，不再立即强制跳转到招募页。
+- `NAV` 新增“抽卡”条目，三语文案齐全；`visibleNav` 仅在已解锁且当前为 BA 非极简模式时返回该条目，因此切换其它主题会隐藏，之后切回 BA 会再次显示。
+- 侧栏、顶部导航、Win10 桌面与页面可见性兜底共用解锁状态；解锁事件支持当前窗口即时刷新与跨窗口 `storage` 通知。招募页仍按需懒加载。
+- 本次不更新版本号，继续使用 `0.8.9-dev3` / Android `versionCode` 9901。
+
+**验证 / 构建**：
+- `npm run typecheck`、`node scripts/test-i18n.mjs`（14/0）、`node scripts/test-ba-recruit-history.mjs`（30/0）、`node scripts/test-tauri-ai-chat.mjs`、`git diff --check` 通过。
+- Windows x64 NSIS 构建成功；沿用版本号的安装包 `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.9-dev3_x64-setup.exe` 为 17,582,114 B / 16.77 MiB，SHA-256 `f72fca9c56fec92b31b11594957ec4512a725c264b45bc8c147f9df30e7fe3ed`。完整性检查 379 项 / 0 Low。
+
+**边界**：
+- 未在真实 Tauri WebView2 中手动验证 7 连点、重启后持久化和主题切换时菜单显隐；定向测试覆盖导航过滤规则与三语键，实际 UI 与本地存储交互仍未实机确认。
+
+## 109. 液态玻璃 / 模糊玻璃鼠标光源与 0.8.9-dev4（2026-12-24）
+
+**实现**：
+- 新增 `src/renderer/src/liquid-glass-light.ts` 与 `components/LiquidGlassLight.tsx`：鼠标作为窗口内全局光源，换算为每个控件最近的边缘热点及强度，复用 `subscribeCursor` 兼容自定义主页 iframe；单 rAF 更新、缓存控件矩形，只更新影响范围内控件，窗口失焦 / 离开 / 隐藏时清除。
+- 覆盖 `.btn`、`.chip`、`.mica`、`.mica-well`、`.input:not(.select-seamless)`、`.mp-input`、`.mp-hotkey`、开关与复选框；普通控件用 `::before` 1px 遮罩环，大块 `.glass` / `.glass-strong` / `.glass-soft` 容器（侧栏、设置主卡片、账号入口、弹窗等）用独立 `::after` 遮罩环，原生 `input` / `textarea` 用 `background-image` 径向高光。保留 `.glass` 既有静态 `::before` 镜边与 Tailwind `absolute` 的 `.mica` 定位，不修改 `backdrop-filter` / `filter`。
+- 液态玻璃（`--lg-light-range: 170px`）与模糊玻璃（`210px`）分别登记颜色、强度、半径参数；极简、减少动态效果、降低透明度、高对比度与无 `backdrop-filter` 环境在 TS / CSS 两侧均关闭动态反光，保留静态边框与焦点环。
+- 五处版本号更新为 `0.8.9-dev4`，Android `versionCode` 9901 → 9902。
+
+**验证 / 构建**：
+- `npm run typecheck` 通过；`node scripts/test-liquid-glass-light.mjs` 24/0；`node scripts/test-theme-sliders.mjs` 60/0；`node scripts/test-boot-gate.mjs` 24/0；`node scripts/test-tauri-ai-chat.mjs` 3/0；`npm run build:tauri:web` 成功。
+- 全量 `scripts/test-*.mjs`：22/28 通过；6 个既有失败项与此前一致（`test-tauri-ai-hud`、`test-tauri-android-launcher`、`test-tauri-homepage`、`test-tauri-log-forwarding`、`test-tauri-mobile-debug-host`、`test-tauri-progress`），不涉及本次主题代码。
+- 浏览器夹具验证：`pointermove` 驱动液态玻璃与模糊玻璃控件变量和高光，原生输入框 `background-image` 按主题切换 alpha / radius，大块 `.glass` / `.glass-strong` 的 `::before` 静态镜边保留且 `::after` 动态反光环按局部坐标显示，远距离控件保持 0，极简 / 降级规则隐藏反光；夹具文件已删除。
+- Windows x64 NSIS 构建成功（同版本号 `0.8.9-dev4` 重打，覆盖同名安装包）：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.9-dev4_x64-setup.exe`，17,624,486 B / 16.81 MiB，SHA-256 `a5e24162f93b45fecb74cf2839937b0e6f6c53eb1fec916961316fa18cc5d363`；完整性检查 379 项 / 0 Low。
+
+**边界**：
+- 未在真实 Tauri WebView2 中人工确认动画顺滑度、低端设备帧率与触控素材；夹具只证明 CSS 计算样式与指针逻辑接线。
+
+## 110. 输入框光斑缓动与 0.8.9-dev5（2026-12-24）
+
+**实现**：
+- 将指针光源从每帧直接写入目标值改为 `updateDesiredTargets()` + `animateTargets()` 两段式：目标热点位置与强度按时间常数（位置 70ms、强度 90ms）指数缓动；输入框内跨过中线时最近边缘切换不再瞬移，离开 / 淡出达到阈值后再移除内联变量。
+- 首次激活时把热点直接对齐到目标边缘再从 0 淡入，避免光斑从左上角滑入；滚动、缩放、主题切换与窗口离开仍按既定清理 / 缓动逻辑处理。
+- 版本号更新为 `0.8.9-dev5`（Android `versionCode` 9903）。
+
+**验证**：
+- `npm run typecheck` 通过；`node scripts/test-liquid-glass-light.mjs` 25/0；`node scripts/test-theme-sliders.mjs` 60/0；`npm run build:tauri:web` 成功。
+- 浏览器夹具（rAF → 16ms 定时器）验证输入框跨中线：`--lg-light-y` 从 `0px` 经 `7.36px` 平滑过渡到 `35.26px`，而非一帧跳变；`pointerout` 后强度由约 `0.70` 淡出至接近 0。夹具文件已删除。
+
+**构建**：Windows x64 NSIS 构建成功：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.9-dev5_x64-setup.exe`，17,592,780 B / 16.78 MiB，SHA-256 `12d19b3beda47cd0dad98ab765763db786adafd92548ac795f40418facefa0fd`；完整性检查 379 项 / 0 Low。
+
+**边界**：
+- 真实 Tauri WebView2 中的手感、滚动同时操作与低端设备帧率仍未人工验收。
+
+## 111. 0.8.9 正式版、全平台架构构建与发版（2026-12-26）
+
+**版本**：
+- 五处版本号由 `0.8.9-dev5` 更新为 `0.8.9`（`package.json`、`package-lock.json` 两处、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`），Android `versionCode` 9903 → 9904。
+- `CHANGELOG.md` 新增 `0.8.9` 正式版小节（仅版本标题与更新日志列表），`README.md` 最新版本切换到 `0.8.9`，`AGENTS.md` 当前版本同步。
+
+**本地验证**：
+- `npm run typecheck` 通过；`node scripts/test-liquid-glass-light.mjs` 25/0；`node scripts/test-theme-sliders.mjs` 60/0；`node scripts/test-i18n.mjs` 14/0；`npm run build:tauri:web` 成功；五处版本号一致断言通过。
+
+**全平台构建 / 发版**：
+- 通过推送标签 `v0.8.9` 触发 `.github/workflows/build-tauri.yml`：Windows x64 / x86 / arm64（NSIS、MSI、便携 ZIP、MSIX + 自签证书）、Linux x86_64 / aarch64（deb / AppImage）与 armv7l（deb）、macOS x86_64 / aarch64（dmg）。
+- 工作流汇总 Draft Release，核对产物与 Release 正文（仅保留 `0.8.9` 更新日志条目）后发布为正式 Release。执行结果待回填。

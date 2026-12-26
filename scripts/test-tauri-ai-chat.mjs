@@ -24,13 +24,55 @@ await test('对话导航仅在 AI 开启且非本地模式时显示', () => {
   })
   assert.ok(!(reportDiagnostics ?? []).some((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error))
   const module = { exports: {} }
-  vm.runInNewContext(outputText, { module, exports: module.exports })
-  const ids = (settings) => Array.from(module.exports.visibleNav({ mode: 'normal', enableMultiplayer: false, ...settings }), (item) => item.id)
+  vm.runInNewContext(outputText, { module, exports: module.exports, isBaRecruitUnlocked: () => false })
+  const ids = (settings, unlocked = false) => Array.from(
+    module.exports.visibleNav({ mode: 'normal', enableMultiplayer: false, ...settings }, unlocked),
+    (item) => item.id
+  )
   assert.ok(!ids({ aiEnabled: false }).includes('chat'))
   assert.ok(ids({ aiEnabled: true }).includes('chat'))
   assert.ok(!ids({ aiEnabled: true, mode: 'local' }).includes('chat'))
   assert.equal(module.exports.isPageVisible({ mode: 'normal', enableMultiplayer: false, aiEnabled: true }, 'chat'), true)
   assert.equal(module.exports.isPageVisible({ mode: 'normal', enableMultiplayer: false, aiEnabled: false }, 'chat'), false)
+  assert.ok(!ids({ aiEnabled: true, experimental: 'ba' }).includes('ba-recruit'))
+  assert.ok(ids({ aiEnabled: true, experimental: 'ba' }, true).includes('ba-recruit'))
+  assert.ok(!ids({ aiEnabled: true, experimental: 'tui' }, true).includes('ba-recruit'))
+  assert.ok(!module.exports.visibleNav({ mode: 'minimal', enableMultiplayer: false, aiEnabled: true, experimental: 'ba' }, true).some((item) => item.id === 'ba-recruit'))
+})
+
+await test('BA 抽卡解锁标记持久保存并通知导航刷新', () => {
+  const source = read('src/renderer/src/pages/ba-recruit/unlock.ts')
+  const { outputText, reportDiagnostics } = ts.transpileModule(source, {
+    fileName: 'unlock.ts', reportDiagnostics: true,
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+  })
+  assert.ok(!(reportDiagnostics ?? []).some((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error))
+  const values = new Map()
+  const listeners = new Map()
+  const window = {
+    addEventListener: (name, callback) => listeners.set(name, [...(listeners.get(name) ?? []), callback]),
+    removeEventListener: (name, callback) => listeners.set(name, (listeners.get(name) ?? []).filter((item) => item !== callback)),
+    dispatchEvent: (event) => { for (const callback of listeners.get(event.type) ?? []) callback(event); return true }
+  }
+  const module = { exports: {} }
+  vm.runInNewContext(outputText, {
+    module,
+    exports: module.exports,
+    localStorage: { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
+    window,
+    Event
+  })
+  assert.equal(module.exports.isBaRecruitUnlocked(), false)
+  let changes = 0
+  const unsubscribe = module.exports.subscribeBaRecruitUnlock(() => changes++)
+  module.exports.unlockBaRecruit()
+  assert.equal(module.exports.isBaRecruitUnlocked(), true)
+  assert.equal(changes, 1)
+  for (const callback of listeners.get('storage') ?? []) callback(new Event('storage'))
+  assert.equal(changes, 2)
+  unsubscribe()
+  assert.ok(!(listeners.get('hcmcl:ba-recruit-unlock-changed') ?? []).length)
+  assert.ok(!(listeners.get('storage') ?? []).length)
 })
 
 await test('对话路由有 AI 开关兜底并复用既有聊天、取消和重置桥', () => {
@@ -42,6 +84,8 @@ await test('对话路由有 AI 开关兜底并复用既有聊天、取消和重�
     const core = JSON.parse(read(`src/renderer/src/i18n/locales/${locale}/core.json`))
     assert.equal(typeof core['nav.chat'], 'string')
     assert.ok(core['nav.chat'].length > 0)
+    assert.equal(typeof core['nav.ba-recruit'], 'string')
+    assert.ok(core['nav.ba-recruit'].length > 0)
   }
 })
 

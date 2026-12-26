@@ -12,7 +12,7 @@
 | 技术栈 | 主产品为 Tauri v2 + Rust + React/TypeScript；**Electron 版已归档到 `HCMCL_old/`（2026-11-14），不再随根构建**，仅作对照；Lite 为独立产品 |
 | 样式 | **单文件** `src/renderer/src/index.css`（8000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
 | 服务端 | PHP，位于 `server/`，**gitignore，不入库**，手动部署 |
-| 当前版本 | 以 `package.json` 为准；当前 `0.8.8`（Android versionCode 9898），批次进度及验证时间点见 `plan.md` 第 43–103 节 |
+| 当前版本 | 以 `package.json` 为准；当前 `0.8.9`（Android versionCode 9904），批次进度及验证时间点见 `plan.md` 第 43–111 节 |
 | 社区版 | HCMCL CE 在独立仓库 `JOHNNY-beep456/HCMCL-CE`；本地 `HCMCL CE/` 是独立 Git 仓库，父仓库 `.gitignore` 已排除，禁止在父仓库内提交其文件；CE 已合并进原服务端（`server/ce/` 模块、`server/pages/` 页面、`api.php` 的 `/api/v1`、`data.json` 的 `ce` 字段、`server/admin/` 审核标签） |
 
 ```bash
@@ -509,11 +509,12 @@ TUI 界面，另有 `page` / `versions` / `launch` / `clear`。命令行下的�
 `mac`（液态玻璃）与 `frosted`（模糊玻璃）在 `pages/settings/rows.tsx` 的主题下拉里已 `disabled: true` 置灰不可选
 （`Select` 禁用项悬停也不高亮）；类型枚举、Rust 校验与旧配置仍保留，不要删除或回改，否则已有配置会被拒绝。
 
-**BA 招募彩蛋（0.8.8-dev4）**：
+**BA 招募彩蛋（0.8.8-dev4，后续改为永久解锁菜单）**：
 
 - 入口在 `pages/settings/UpdateSection.tsx`：仅 `experimental === 'ba' && mode !== 'minimal'` 时版本号 `.chip` 渲染成带
-  `data-ba-egg="version"` 的按钮，2 秒内连续点击 7 次调用 `requestNavigate('ba-recruit')`；`Sidebar.tsx` 的 `PageId`
-  增加了 `'ba-recruit'` 但**故意不放进 `NAV`**，`router.tsx` 用 `React.lazy` 指向 `BaRecruitPage`（保持主包体积）。
+  `data-ba-egg="version"` 的按钮，2 秒内连续点击 7 次通过 `pages/ba-recruit/unlock.ts` 持久化解锁；`Sidebar.tsx` 的
+  `NAV` 包含“抽卡”项，但 `visibleNav` 只在已解锁且当前为 BA 非极简模式时显示。解锁标记跨重启保留，切换到其它主题时隐藏。
+  `router.tsx` 仍用 `React.lazy` 指向 `BaRecruitPage`（保持主包体积）。
 - 页面与数据在 `pages/BaRecruitPage.tsx` + `pages/ba-recruit/`：
   - `data.ts` 是 18 名学生的本地名册（蓝 / 金 / 彩各 6，概率彩 3% / 金 18.5% / 蓝 78.5%，十连保底金+）与抽取逻辑；
     `portraits.ts` 静态导入 `assets/ba/portraits/*.webp`（白子复用 `assets/ba/shiroko.webp`），立绘来源 / 校验在 `SOURCES.md`。
@@ -897,6 +898,26 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 - 也**不要**把 `#root *` 的全直角重置去掉（全部件圆角归零是 Java 皮肤约定）。
 - 拖动条与滚动条同样走 Java 按钮语言：黑边凹槽轨道 + 草方块绿进度 + 凸起灰色手柄。
 
+### 4.19 便携版自动更新：只选便携 ZIP，外部进程替换（0.8.9-dev1）
+
+- `services.rs::selected_update(remote, target, portable)` 按后端 `settings["portable"]` 判断：Windows 便携版只接受 `kind="portable"` 且文件名以 `.zip` 结尾的产物，没有就返回无更新，**绝不能退回去选 NSIS / MSI 安装包**；安装版仍按 `artifact_rank` 选 NSIS / MSI。
+- `update:downloadAndRun` 对便携 ZIP 先走 `download_tauri`（大小 + SHA-256），再由 `extract_portable_payload` 复核 ZIP 大小与 SHA-256、限制 64 条目 / 512 MiB、拒绝路径穿越 / 符号链接 / 非 `MZ` 主程序，只把白名单 `hcmcl-tauri.exe`、`portable.flag`、`easytier/easytier-core.exe`、`easytier/easytier-cli.exe`（允许单层顶层目录包装）解到同缓存目录 `portable-payload/`。
+- 替换由脱离的 `powershell.exe -EncodedCommand`（UTF-16LE Base64、隐藏窗口、单引号路径转义）完成：等待当前 PID 退出（120 秒上限，超时不改文件）、逐文件复制到目标目录临时文件后 `File.Replace`（不支持时回退复制）、失败按 `.hcmcl-old` 备份回滚、成功后 `Start-Process` 新 `hcmcl-tauri.exe` 并清理暂存 / ZIP / 空缓存目录；只动白名单文件，**保留 `HCMCL/`、`.minecraft/` 与用户其它文件**。后端随后调用 `desktop_shell::exit` 走正常退出清理链，不强制杀进程。
+- 修改便携 ZIP 布局或新增便携产物文件时，必须同步 `PORTABLE_PAYLOAD_FILES`、提取白名单与替换脚本。前端 `UpdateInfo.kind` 来自服务端产物，便携模式文案使用三语 `shell.update.*Portable` / `settings.update.*Portable` 键。
+- 回归测试：`cargo test --manifest-path src-tauri/Cargo.toml --lib portable`（便携 / 安装版产物选择、脚本路径转义、ZIP 白名单提取、路径穿越 / 非 MZ / 缺标记拒绝）。
+
+### 4.20 液态玻璃 / 模糊玻璃鼠标光源（0.8.9-dev4）
+
+- `src/renderer/src/liquid-glass-light.ts` 负责全局光源：鼠标坐标换算成每个控件最近的边缘热点，写入 `--lg-light-x/y/strength`；`components/LiquidGlassLight.tsx` 在 `App.tsx` 挂载，仅在 `experimental` 为 `mac` 或 `frosted`、非极简、未开启 `reducedMotion`、系统未要求降级时启动。
+- 两个主题共用管理器但参数分开登记：`[data-skin='mac']` 与 `:root[data-frosted='on']` 各自提供 `--lg-light-rgb / alpha / radius / range`。修改时不要只改液态玻璃的参数。
+- **不要把 `@property` 改回 `inherits: false`**：伪元素 `::before` 需要从所属控件继承变量，否则反光环会恒为 0；嵌套控件（如 `.mica-well` 内的 `.mica`）靠控件选择器上的默认 0 值阻断继承泄漏。
+- 控件选择器 `.btn`、`.chip`、`.mica`、`.mica-well`、`.input:not(.select-seamless)`、`.mp-input`、`.mp-hotkey`、`button[role='switch']`、`button[role='checkbox']`，以及大块玻璃容器 `.glass`、`.glass-strong`、`.glass-soft`。小控件用 `::before` 1px 遮罩环，大块容器用独立的 `::after` 遮罩环，避免覆盖 `.glass` 既有静态 `::before` 镜边与内容；两者共用同一套控件变量但各自有降级规则。**不要把 Tailwind `absolute` 的 `.mica` 改成 `position: relative`**：定位规则必须继续排除 `[class~='absolute']`、`[class~='fixed']`、`[class~='sticky']`，否则会破坏侧栏 / 分段控件选中态。
+- 原生 `input` / `textarea` 不支持 `::before`，因此使用 `background-image` 径向高光并设置 `background-origin: border-box`；原生控件上只能改 `background-image`，不能像伪元素那样写 `opacity` / `display:none`（否则会把输入框本身隐藏）。
+- 指针事件只驱动一个 rAF，控件矩形在初始化 / 滚动 / 缩放 / `ResizeObserver` / `MutationObserver` 变更后统一测量；不要在 `pointermove` 里直接遍历 `getBoundingClientRect()`。动态光源不修改 `backdrop-filter` / `filter`。
+- 热点位置与强度必须走 `animateTargets()` 的时间插值（`POSITION_TAU_MS` / `STRENGTH_TAU_MS`）：输入框高度较矮，指针跨过中线时最近边缘会在上下 / 左右间切换，直接写目标值会让光斑瞬移；离开时也要先淡出到阈值再移除内联变量。不要在 `updateDesiredTargets()` 里直接写样式。
+- 降级必须同时存在于 TS 与 CSS：`prefers-reduced-motion: reduce`、`prefers-reduced-transparency: reduce`、`prefers-contrast: more`、`[data-reduced-motion='true']`、`@supports not (backdrop-filter)` 与极简模式都关闭反光。
+- 回归测试：`node scripts/test-liquid-glass-light.mjs`（边缘热点几何 / 衰减、选择器、主题范围、降级与 CSS 遮罩断言）。
+
 ---
 
 ## 5. 主进程 / Electron 陷阱（代码已归档至 `HCMCL_old/`，仅供对照）
@@ -943,6 +964,8 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 ---
 
 ## 6. 服务端（PHP）规则
+
+- **服务端外观与启动器默认主题**：`server/assets/tokens.css` 使用启动器默认主题令牌（实色表面 `#1d1d26` / `#ffffff`、主色 `#0a84ff`、控件 12px / 卡片 24px 圆角、Segoe UI 字体栈）；`base.css`、`components.css`、`pages/home.css` 复用这些令牌；`server/assets/flat.css` 负责管理后台与玻璃表面的统一收口，公开页由 `pages/shell.php` 在所有页面 CSS 之后加载，后台在 `admin/admin.css` 之后加载。修改 `admin/` 静态资源引用时同步更新 `server/admin/index.html` 的版本查询参数。默认外观使用实色表面与细描边，禁用玻璃模糊、渐变高光和投影，保留聚焦环与动效。
 
 0. **CE 已合并进原服务端**：模块在 `server/ce/`，公开页面在 `server/pages/`（由前端控制器
    `server/index.php` 按路径分发：`/plugins`、`/docs`、`/developers`、`/submit` 等），

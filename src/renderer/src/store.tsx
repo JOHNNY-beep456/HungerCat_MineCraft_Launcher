@@ -256,17 +256,8 @@ export function AppProvider({ children, scope = 'main' }: { children: ReactNode;
   // win10 = Win10 桌面、tui = 命令行（TUI）主题（固定深色，见 @shared/settings 的 FIXED_DARK_SKINS），
   // 均按原值透传到 data-skin。
   //
-  // 「模糊玻璃」不是独立皮肤，而是默认玻璃皮肤的「重特效档」：data-skin 仍是 glass
-  // （复用全部玻璃样式），另写 data-frosted='on' 来表示「保留磨砂与光斑」——普通模式
-  // 默认已扁平化，两者靠这一个标记区分，避免把整套玻璃规则复制两份。
-  //
-  // 极简模式：界面按默认皮肤渲染（极简自身已把材质全部二维化），但**不动设置里的
-  // experimental**——它只是「暂时不生效」。这样从极简切回普通模式时，之前选的主题
-  // 会自动恢复，而不是被永久清掉。
-  //
-  // 用 useLayoutEffect：皮肤/磨砂标记必须在**绘制前**写到 <html>。否则切到「模糊玻璃」
-  // 的那一帧里，光斑元素已经挂载、而 [data-frosted] 还没生效，会出现一帧既无模糊也
-  // 无贴图（看起来就像背景模糊「没有立即成型」）。
+  // 模糊玻璃复用 glass 皮肤，以 data-frosted 区分表面材质；背景与 mac 完全共用。
+  // 极简模式暂时回落默认皮肤，不修改用户保存的主题；绘制前同步标记。
   useLayoutEffect(() => {
     const exp = settings?.experimental ?? 'off'
     const effective = settings?.mode === 'minimal' ? 'off' : exp

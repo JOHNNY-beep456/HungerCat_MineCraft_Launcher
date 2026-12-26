@@ -22,6 +22,7 @@ interface Line {
 
 /** 输入历史条数上限，避免长时间使用后无限增长。 */
 const HISTORY_LIMIT = 100
+const COMMANDS = ['help', 'get-help', 'gui', 'exit', 'clear', 'clear-host', 'cls', 'page', 'versions', 'get-childitem', 'ls', 'launch']
 
 export function CommandConsole({
   onExit,
@@ -32,8 +33,7 @@ export function CommandConsole({
 }): JSX.Element {
   const { t, settings, selectedAccount } = useApp()
   const { launch } = useRuntimeActions()
-  const user = selectedAccount?.name?.trim() || 'user'
-  const prompt = `PS C:\\Users\\${user}>`
+  const prompt = `PS ${activeGameDir(settings)}>`
   const [lines, setLines] = useState<Line[]>(() => [{ id: 0, kind: 'hint', text: t('terminal.hint') }])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
@@ -83,6 +83,7 @@ export function CommandConsole({
 
     switch (command) {
       case 'help':
+      case 'get-help':
       case '/?':
         append('output', [
           t('terminal.help.title'),
@@ -95,9 +96,11 @@ export function CommandConsole({
         ])
         return
       case 'gui':
+      case 'exit':
         onExit()
         return
       case 'clear':
+      case 'clear-host':
       case 'cls':
         setLines([])
         return
@@ -115,6 +118,7 @@ export function CommandConsole({
         return
       }
       case 'versions':
+      case 'get-childitem':
       case 'ls': {
         setBusy(true)
         try {
@@ -207,10 +211,33 @@ export function CommandConsole({
       }
       return
     }
-    // Ctrl+L 清屏，和常见 shell 一致。
+    // PowerShell 常用快捷键：Ctrl+C 清除当前命令行（不会伪称停止已启动的游戏）。
+    if (event.key.toLowerCase() === 'c' && event.ctrlKey) {
+      event.preventDefault()
+      setInput('')
+      historyIndex.current = -1
+      return
+    }
+    // Ctrl+L 清屏，与 PowerShell / 常见终端一致。
     if (event.key.toLowerCase() === 'l' && event.ctrlKey) {
       event.preventDefault()
       setLines([])
+      return
+    }
+    // Tab 补全内置命令 / 页面名；只补全当前 token，不抢占输入框的焦点。
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      const value = inputRef.current?.value ?? input
+      const match = /(^|\s)([^\s]*)$/.exec(value)
+      if (!match) return
+      const prefix = match[2]!.toLowerCase()
+      const command = value.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+      const candidates = command === 'page' || command === 'set-location'
+        ? visibleNav(settings).map((item) => item.id)
+        : COMMANDS
+      const found = candidates.filter((item) => item.toLowerCase().startsWith(prefix))
+      if (found.length === 1) setInput(value.slice(0, value.length - prefix.length) + found[0])
+      else if (found.length > 1) append('output', found.join('  '))
     }
   }
 
@@ -255,6 +282,14 @@ export function CommandConsole({
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={onKeyDown}
           disabled={busy}
+          onKeyDownCapture={(event) => {
+            // PSReadLine 风格：按住 Shift+Enter 换行不适用单行命令，Enter 始终提交。
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              setInput('')
+              historyIndex.current = -1
+            }
+          }}
           className="tui-console-input"
           autoFocus
           spellCheck={false}

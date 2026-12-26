@@ -925,12 +925,18 @@ fn parse_artifact(value: &Value, target: &str) -> Result<TauriArtifact, String> 
     Ok(TauriArtifact {target:target.to_owned(),kind:kind.to_owned(),filename:filename.to_owned(),url:url.to_string(),sha256:hash.to_ascii_lowercase(),size})
 }
 fn artifact_rank(kind: &str) -> usize { match kind { "nsis"|"dmg"|"appimage"|"apk"=>0,"msi"|"deb"=>1,"rpm"=>2,_=>3 } }
-fn selected_update(remote: &Value, target: &str) -> Option<Value> {
+fn selected_update(remote: &Value, target: &str, portable: bool) -> Option<Value> {
     let version = string(remote,"version"); if !valid_release_version(version) { return None; }
     let artifacts = remote.get("tauriArtifacts")?.as_array()?;
     if artifacts.len()>64 { return None; }
     let mut valid: Vec<TauriArtifact> = artifacts.iter().filter_map(|a|parse_artifact(a,target).ok()).collect();
-    valid.sort_by_key(|a|artifact_rank(&a.kind)); let selected = valid.first()?;
+    // 便携版必须取便携包（当前发布为 .zip），绝不能退回去选 NSIS/MSI 安装包；
+    // 便携版没有可用的便携包时返回 None，由上层提示无可用更新，而不是误装成安装版。
+    let selected = if portable && target.starts_with("win32-") {
+        valid.into_iter().find(|a| a.kind == "portable" && a.filename.to_ascii_lowercase().ends_with(".zip"))?
+    } else {
+        valid.sort_by_key(|a|artifact_rank(&a.kind)); valid.into_iter().next()?
+    };
     let mut out = json!({"version":version,"runtime":"tauri-v2","target":selected.target,"kind":selected.kind,"url":selected.url,"filename":selected.filename,"sha256":selected.sha256,"size":selected.size,"prerelease":remote["prerelease"]==true,"important":remote["important"]==true});
     if let Some(notes)=remote.get("notes").and_then(Value::as_str).filter(|s|s.len()<=1024*1024) {out["notes"]=json!(notes);}
     if let Some(published)=remote.get("publishedAt").and_then(Value::as_u64) {out["publishedAt"]=json!(published);}
@@ -1022,6 +1028,230 @@ async fn open_tauri_installer(app: &tauri::AppHandle, path: std::path::PathBuf, 
         app.opener().open_path(path.to_str().ok_or("更新路径不是有效文本")?,None::<&str>).map_err(|_|"系统未能打开 Tauri 安装包；可稍后手动安装".to_owned())
     }).await.map_err(|_|"打开安装包任务失败".to_owned())?
 }
+const PORTABLE_EXTRACT_CAP: u64 = 512 * 1024 * 1024;
+const PORTABLE_ENTRY_CAP: usize = 64;
+const PORTABLE_PAYLOAD_FILES: [&str; 4] = ["hcmcl-tauri.exe", "portable.flag", "easytier/easytier-core.exe", "easytier/easytier-cli.exe"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PortableReplacePlan { pid: u32, stage: PathBuf, target_dir: PathBuf, target_exe: PathBuf, zip_path: PathBuf }
+
+fn portable_handoff_supported(artifact: &TauriArtifact) -> bool {
+    cfg!(target_os = "windows") && artifact.kind == "portable" && artifact.filename.to_ascii_lowercase().ends_with(".zip")
+}
+
+fn validate_portable_target() -> Result<(PathBuf, PathBuf), String> {
+    let target_exe = std::env::current_exe().map_err(|_| "无法定位当前便携版程序".to_owned())?;
+    let target_dir = target_exe.parent().ok_or("当前程序路径无父目录")?.to_path_buf();
+    let exe_meta = std::fs::symlink_metadata(&target_exe).map_err(|_| "无法核验当前便携版程序".to_owned())?;
+    if !exe_meta.is_file() || link_or_reparse(&exe_meta) { return Err("当前便携版程序路径无效".into()); }
+    let flag = target_dir.join("portable.flag");
+    let flag_meta = std::fs::symlink_metadata(&flag).map_err(|_| "当前程序不是便携版，已取消覆盖".to_owned())?;
+    if !flag_meta.is_file() || link_or_reparse(&flag_meta) { return Err("当前便携版标记无效，已取消覆盖".into()); }
+    Ok((target_exe, target_dir))
+}
+
+/// 校验并解压便携版 ZIP 中白名单内的文件到同目录 `portable-payload/`。
+/// 只接受 `hcmcl-tauri.exe` / `portable.flag` / 两个 easytier 可执行文件（允许单层顶层目录包装）。
+fn extract_portable_payload(zip_path: &std::path::Path, artifact: &TauriArtifact) -> Result<PathBuf, String> {
+    if artifact.kind != "portable" || !artifact.filename.to_ascii_lowercase().ends_with(".zip") { return Err("便携版更新包类型不正确".into()); }
+    let meta = std::fs::symlink_metadata(zip_path).map_err(|_| "便携版更新包已丢失".to_owned())?;
+    if !meta.is_file() || link_or_reparse(&meta) || meta.len() != artifact.size { return Err("便携版更新包已改变，未解压".into()); }
+    use std::io::Read;
+    let mut raw = std::fs::File::open(zip_path).map_err(|_| "无法读取便携版更新包".to_owned())?;
+    let mut hash = Sha256::new(); let mut buffer = [0u8; 64 * 1024];
+    loop { let n = raw.read(&mut buffer).map_err(|_| "读取便携版更新包失败".to_owned())?; if n == 0 { break; } hash.update(&buffer[..n]); }
+    if format!("{:x}", hash.finalize()) != artifact.sha256 { return Err("便携版更新包 SHA-256 复核不符".into()); }
+    drop(raw);
+    let parent = zip_path.parent().ok_or("更新缓存目录无效")?;
+    let stage = parent.join("portable-payload");
+    if stage.exists() { return Err("便携版更新暂存目录已存在".into()); }
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path).map_err(|_| "无法读取便携版更新包".to_owned())?)
+        .map_err(|_| "便携版更新包不是有效 ZIP".to_owned())?;
+    if archive.len() > PORTABLE_ENTRY_CAP { return Err("便携版更新包条目过多".into()); }
+    let mut entries: Vec<(usize, String, bool, u64)> = Vec::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).map_err(|_| "无法读取便携版更新包条目".to_owned())?;
+        let name = entry.name().replace('\\', "/");
+        if name.starts_with('/') || name.contains('\0') || name.len() > 500 { return Err("便携版更新包路径无效".into()); }
+        let parts: Vec<&str> = name.split('/').filter(|part| !part.is_empty()).collect();
+        if parts.is_empty() { continue; }
+        if parts.iter().any(|part| *part == "." || *part == ".." || part.contains(':')) { return Err("便携版更新包路径无效".into()); }
+        if let Some(mode) = entry.unix_mode() { if mode & 0o170000 == 0o120000 { return Err("便携版更新包包含符号链接".into()); } }
+        entries.push((index, parts.join("/"), entry.is_dir() || name.ends_with('/'), entry.size()));
+    }
+    let exe_rel = entries.iter()
+        .find(|(_, rel, is_dir, _)| !*is_dir && (rel == "hcmcl-tauri.exe" || (rel.ends_with("/hcmcl-tauri.exe") && rel.matches('/').count() == 1)))
+        .map(|(_, rel, _, _)| rel.clone()).ok_or("便携版更新包缺少 hcmcl-tauri.exe")?;
+    let prefix = exe_rel[..exe_rel.len() - "hcmcl-tauri.exe".len()].to_owned();
+    let mut selected: Vec<(&'static str, usize, u64)> = Vec::new();
+    for allowed in PORTABLE_PAYLOAD_FILES {
+        let want = format!("{prefix}{allowed}");
+        match entries.iter().find(|(_, rel, is_dir, _)| !*is_dir && *rel == want) {
+            Some((index, _, _, size)) => selected.push((allowed, *index, *size)),
+            None if allowed == "hcmcl-tauri.exe" || allowed == "portable.flag" => return Err(format!("便携版更新包缺少 {allowed}")),
+            None => {}
+        }
+    }
+    let result = (|| -> Result<(), String> {
+        std::fs::create_dir(&stage).map_err(|_| "无法创建便携版更新暂存目录".to_owned())?;
+        let mut total: u64 = 0;
+        for (rel, index, size) in selected {
+            if size > PORTABLE_EXTRACT_CAP { return Err("便携版更新包内文件过大".into()); }
+            total = total.checked_add(size).ok_or("便携版更新包解压体积溢出")?;
+            if total > PORTABLE_EXTRACT_CAP { return Err("便携版更新包解压体积过大".into()); }
+            let mut entry = archive.by_index(index).map_err(|_| "无法读取便携版更新包条目".to_owned())?;
+            let dest = stage.join(rel);
+            if let Some(parent) = dest.parent() { std::fs::create_dir_all(parent).map_err(|_| "无法创建便携版更新子目录".to_owned())?; }
+            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&dest).map_err(|_| "无法创建便携版更新文件".to_owned())?;
+            use std::io::Write;
+            let mut written: u64 = 0; let mut chunk = [0u8; 64 * 1024];
+            loop {
+                let n = entry.read(&mut chunk).map_err(|_| "读取便携版更新包条目失败".to_owned())?;
+                if n == 0 { break; }
+                written = written.checked_add(n as u64).ok_or("便携版更新包解压体积溢出")?;
+                if written > size || written > PORTABLE_EXTRACT_CAP { return Err("便携版更新包条目大小不符".into()); }
+                out.write_all(&chunk[..n]).map_err(|_| "写入便携版更新文件失败".to_owned())?;
+            }
+            if written != size { return Err("便携版更新包条目大小不符".into()); }
+            out.flush().map_err(|_| "写入便携版更新文件失败".to_owned())?;
+        }
+        let mut header = [0u8; 2];
+        std::fs::File::open(stage.join("hcmcl-tauri.exe")).map_err(|_| "无法读取便携版主程序".to_owned())?
+            .read_exact(&mut header).map_err(|_| "便携版主程序无效".to_owned())?;
+        if &header != b"MZ" { return Err("便携版更新包中的主程序不是有效可执行文件".into()); }
+        Ok(())
+    })();
+    if result.is_err() { let _ = std::fs::remove_dir_all(&stage); }
+    result.map(|_| stage)
+}
+
+fn powershell_quote(value: &str) -> String { format!("'{}'", value.replace('\'', "''")) }
+
+fn portable_replace_script(plan: &PortableReplacePlan) -> String {
+    let template = r#"$ErrorActionPreference = 'SilentlyContinue'
+$waitPid = __PID__
+$deadline = (Get-Date).AddSeconds(120)
+while ((Get-Date) -lt $deadline -and (Get-Process -Id $waitPid -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 250 }
+if (Get-Process -Id $waitPid -ErrorAction SilentlyContinue) { exit 1 }
+Start-Sleep -Milliseconds 300
+$stage = __STAGE__
+$dir = __DIR__
+$exe = __EXE__
+$zip = __ZIP__
+$failed = $false
+$applied = @()
+function Replace-One([string]$src, [string]$dst, [string]$backup) {
+  if (-not [System.IO.File]::Exists($src)) { return $true }
+  $parent = [System.IO.Path]::GetDirectoryName($dst)
+  $tmp = "$dst.hcmcl-new"
+  for ($i = 0; $i -lt 80; $i++) {
+    try {
+      if ($parent -and -not [System.IO.Directory]::Exists($parent)) { [System.IO.Directory]::CreateDirectory($parent) | Out-Null }
+      [System.IO.File]::Copy($src, $tmp, $true)
+      if ([System.IO.File]::Exists($dst)) {
+        [System.IO.File]::Copy($dst, $backup, $true)
+        try {
+          [System.IO.File]::Replace($tmp, $dst, $null, $true)
+        } catch {
+          [System.IO.File]::Copy($tmp, $dst, $true)
+          [System.IO.File]::Delete($tmp)
+        }
+      } else {
+        [System.IO.File]::Move($tmp, $dst)
+      }
+      return $true
+    } catch {
+      try { if ([System.IO.File]::Exists($tmp)) { [System.IO.File]::Delete($tmp) } } catch {}
+      Start-Sleep -Milliseconds 250
+    }
+  }
+  return $false
+}
+$items = @(
+  @((Join-Path $stage 'easytier\easytier-core.exe'), (Join-Path $dir 'easytier\easytier-core.exe')),
+  @((Join-Path $stage 'easytier\easytier-cli.exe'), (Join-Path $dir 'easytier\easytier-cli.exe')),
+  @((Join-Path $stage 'portable.flag'), (Join-Path $dir 'portable.flag')),
+  @((Join-Path $stage 'hcmcl-tauri.exe'), $exe)
+)
+foreach ($item in $items) {
+  $src = $item[0]; $dst = $item[1]
+  if (-not [System.IO.File]::Exists($src)) {
+    if ($src.EndsWith('hcmcl-tauri.exe') -or $src.EndsWith('portable.flag')) { $failed = $true; break }
+    continue
+  }
+  $backup = "$dst.hcmcl-old"
+  $existed = [System.IO.File]::Exists($dst)
+  $applied += @{ Dst = $dst; Backup = $backup; Existed = $existed }
+  if (-not (Replace-One $src $dst $backup)) { $failed = $true; break }
+}
+if ($failed) {
+  [array]::Reverse($applied)
+  foreach ($entry in $applied) {
+    if ($entry.Existed) {
+      if ([System.IO.File]::Exists($entry.Backup)) {
+        for ($i = 0; $i -lt 80; $i++) {
+          try { [System.IO.File]::Copy($entry.Backup, $entry.Dst, $true); break } catch { Start-Sleep -Milliseconds 250 }
+        }
+      }
+    } elseif ([System.IO.File]::Exists($entry.Dst)) {
+      try { [System.IO.File]::Delete($entry.Dst) } catch {}
+    }
+    try { if ([System.IO.File]::Exists($entry.Backup)) { [System.IO.File]::Delete($entry.Backup) } } catch {}
+    try { if ([System.IO.File]::Exists($entry.Dst + '.hcmcl-new')) { [System.IO.File]::Delete($entry.Dst + '.hcmcl-new') } } catch {}
+  }
+} else {
+  foreach ($entry in $applied) {
+    try { if ([System.IO.File]::Exists($entry.Backup)) { [System.IO.File]::Delete($entry.Backup) } } catch {}
+  }
+}
+if ([System.IO.File]::Exists($exe)) { Start-Process -FilePath $exe -WorkingDirectory $dir }
+Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+$cacheDir = Split-Path -Parent $zip
+if ($cacheDir -and (Test-Path -LiteralPath $cacheDir -PathType Container)) {
+  $left = Get-ChildItem -LiteralPath $cacheDir -Force -ErrorAction SilentlyContinue
+  if (-not $left) { Remove-Item -LiteralPath $cacheDir -Force -ErrorAction SilentlyContinue }
+}
+"#;
+    template
+        .replace("__PID__", &plan.pid.to_string())
+        .replace("__STAGE__", &powershell_quote(&plan.stage.to_string_lossy()))
+        .replace("__DIR__", &powershell_quote(&plan.target_dir.to_string_lossy()))
+        .replace("__EXE__", &powershell_quote(&plan.target_exe.to_string_lossy()))
+        .replace("__ZIP__", &powershell_quote(&plan.zip_path.to_string_lossy()))
+}
+
+#[cfg(target_os = "windows")]
+async fn replace_portable_update(app: &tauri::AppHandle, zip_path: PathBuf, artifact: TauriArtifact) -> Result<(), String> {
+    let plan = tauri::async_runtime::spawn_blocking(move || -> Result<PortableReplacePlan, String> {
+        let (target_exe, target_dir) = validate_portable_target()?;
+        let stage = extract_portable_payload(&zip_path, &artifact)?;
+        Ok(PortableReplacePlan { pid: std::process::id(), stage, target_dir, target_exe, zip_path })
+    }).await.map_err(|_| "准备便携版更新任务失败".to_owned())??;
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    let script = portable_replace_script(&plan);
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect();
+    let encoded = BASE64.encode(utf16);
+    use std::os::windows::process::CommandExt;
+    let mut command = std::process::Command::new("powershell.exe");
+    command.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-EncodedCommand", &encoded])
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    command.creation_flags(0x08000000);
+    command.spawn().map_err(|_| "无法启动便携版更新替换进程".to_owned())?;
+    // 等 IPC 响应返回并释放当前请求后再走正常退出清理链；外部脚本会等待本进程退出后替换文件并重启。
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        crate::desktop_shell::exit(&handle);
+    });
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn replace_portable_update(_app: &tauri::AppHandle, _zip_path: PathBuf, _artifact: TauriArtifact) -> Result<(), String> {
+    Err("当前平台的便携版不支持自动替换更新".into())
+}
+
 async fn update_call(app: &tauri::AppHandle, channel: &str, args: &[Value], settings: &Value) -> Result<Value,String> {
     let current=app.package_info().version.to_string();let target=release_target();
     // MSIX（商店 / 侧载）版本必须由 Microsoft Store 更新：安装目录是只读的 WindowsApps，
@@ -1034,21 +1264,30 @@ async fn update_call(app: &tauri::AppHandle, channel: &str, args: &[Value], sett
             Err("商店版本由 Microsoft Store 负责更新：请打开「Microsoft Store → 库 → 获取更新」".into())
         };
     }
+    let portable = settings.get("portable").and_then(Value::as_bool).unwrap_or(false);
     if channel=="update:check"{
-        let latest=match update_metadata(settings).await{Ok(remote)=>selected_update(&remote,&target),Err(_)=>None};
+        let latest=match update_metadata(settings).await{Ok(remote)=>selected_update(&remote,&target,portable),Err(_)=>None};
         return Ok(update_check_value(&current,latest));
     }
     online(settings)?;let _gate=update_gate().lock().await;
     let current_settings=backend_settings(app).await?;online(&current_settings)?;
     if service_base(&current_settings)? != service_base(settings)? {return Err("更新服务地址已变化，请重新检查更新".into());}
+    let portable = current_settings.get("portable").and_then(Value::as_bool).unwrap_or(false);
     let requested=arg(args,0);if !requested.is_object() || !valid_release_version(string(requested,"version")){return Err("更新参数无效，请重新检查更新".into());}
     let artifact=parse_artifact(requested,&target)?;
-    let remote=update_metadata(settings).await?;let latest=selected_update(&remote,&target).ok_or("PHP 尚未提供当前平台的 Tauri 2 产物")?;
-    if string(requested,"version")!=string(&latest,"version")||artifact!=parse_artifact(&latest,&target)?{return Err("更新发布记录已变化，请重新检查更新".into());}
+    let remote=update_metadata(settings).await?;let latest=selected_update(&remote,&target,portable).ok_or_else(|| if portable && target.starts_with("win32-") { "当前版本没有可用的便携版更新包".to_owned() } else { "PHP 尚未提供当前平台的 Tauri 2 产物".to_owned() })?;
+    if string(requested,"version")!=string(&latest,"version")||artifact!=parse_artifact(&latest,&target)? {return Err("更新发布记录已变化，请重新检查更新".into());}
     if !compare_versions(string(&latest,"version"),&current,false).is_gt(){return Err("下载目标不是比当前程序更新的版本".into());}
-    if channel=="update:downloadAndRun"&&!installation_handoff_supported(&artifact.kind){return Err("此平台或产物类型尚不支持自动安装；请使用更新下载后手动安装，便携包不会自动覆盖当前程序".into());}
+    let portable_handoff = artifact.kind == "portable" && portable_handoff_supported(&artifact);
+    if channel=="update:downloadAndRun" && !installation_handoff_supported(&artifact.kind) && !portable_handoff {return Err("此平台或产物类型尚不支持自动安装；请使用更新下载后手动安装".into());}
     let path=download_tauri(app,&artifact).await?;
-    if channel=="update:downloadAndRun"{open_tauri_installer(app,path.clone(),artifact).await?;}
+    if channel=="update:downloadAndRun" {
+        if portable_handoff {
+            replace_portable_update(app,path.clone(),artifact).await?;
+        } else {
+            open_tauri_installer(app,path.clone(),artifact).await?;
+        }
+    }
     Ok(json!(path.to_str().ok_or("更新路径不是有效文本")?))
 }
 /// 返回 None 表示未迁移，交由主路由拒绝或其他模块接管；绝不伪造成功。
@@ -1281,17 +1520,107 @@ mod tests{
             assert_eq!(release_target_for(os, arch), target);
         }
         let remote=json!({"version":"1.2.3","tauriArtifacts":[fixture_artifact("android-x86","apk","HCMCL-android-x86.apk"),fixture_artifact("android-arm64","apk","HCMCL-android-arm64.apk")]});
-        assert_eq!(selected_update(&remote,"android-x86").unwrap()["filename"],"HCMCL-android-x86.apk");
-        assert_eq!(selected_update(&remote,"android-arm64").unwrap()["filename"],"HCMCL-android-arm64.apk");
-        assert!(selected_update(&remote,"android-ia32").is_none());
+        assert_eq!(selected_update(&remote,"android-x86",false).unwrap()["filename"],"HCMCL-android-x86.apk");
+        assert_eq!(selected_update(&remote,"android-arm64",false).unwrap()["filename"],"HCMCL-android-arm64.apk");
+        assert!(selected_update(&remote,"android-ia32",false).is_none());
+    }
+    #[test] fn portable_update_prefers_portable_zip_over_installer() {
+        let release=json!({"version":"0.8.9-dev1","tauriArtifacts":[
+            fixture_artifact("win32-x64","nsis","HCMCL-setup.exe"),
+            fixture_artifact("win32-x64","msi","HCMCL.msi"),
+            fixture_artifact("win32-x64","portable","HungerCatMineCraftLauncher_0.8.9-dev1_x64_portable.zip")
+        ]});
+        let installed=selected_update(&release,"win32-x64",false).unwrap();
+        assert_eq!(installed["kind"],"nsis"); assert_eq!(installed["filename"],"HCMCL-setup.exe");
+        let portable=selected_update(&release,"win32-x64",true).unwrap();
+        assert_eq!(portable["kind"],"portable");
+        assert_eq!(portable["filename"],"HungerCatMineCraftLauncher_0.8.9-dev1_x64_portable.zip");
+        // 便携版绝不退回安装包；没有便携 ZIP 就不提供更新。
+        let no_portable=json!({"version":"0.8.9-dev1","tauriArtifacts":[fixture_artifact("win32-x64","nsis","HCMCL-setup.exe")]});
+        assert!(selected_update(&no_portable,"win32-x64",true).is_none());
+        // 非 Windows 目标不会因 portable 标志误选。
+        let linux=json!({"version":"0.8.9-dev1","tauriArtifacts":[fixture_artifact("linux-x64","appimage","HCMCL.AppImage"),fixture_artifact("linux-x64","portable","HCMCL-portable.tar.gz")]});
+        assert_eq!(selected_update(&linux,"linux-x64",true).unwrap()["kind"],"appimage");
+    }
+    #[test] fn portable_replace_script_quotes_and_encodes_paths() {
+        let plan=PortableReplacePlan{pid:4242,stage:PathBuf::from("C:\\Users\\O'Brien\\cache\\portable-payload"),
+            target_dir:PathBuf::from("D:\\Games\\HCMCL 便携版"),target_exe:PathBuf::from("D:\\Games\\HCMCL 便携版\\hcmcl-tauri.exe"),
+            zip_path:PathBuf::from("C:\\Users\\O'Brien\\cache\\portable.zip")};
+        let script=portable_replace_script(&plan);
+        assert!(script.contains("$waitPid = 4242"));
+        assert!(script.contains("'C:\\Users\\O''Brien\\cache\\portable-payload'"));
+        assert!(script.contains("'D:\\Games\\HCMCL 便携版\\hcmcl-tauri.exe'"));
+        assert!(script.contains("[System.IO.File]::Replace($tmp, $dst, $null, $true)"));
+        assert!(script.contains("if ($failed)"));
+        assert!(script.contains("[array]::Reverse($applied)"));
+        assert!(script.contains("Start-Process -FilePath $exe -WorkingDirectory $dir"));
+        assert!(!script.contains("HCMCL\\HCMCL") && !script.contains(".minecraft"));
+        let utf16: Vec<u8> = script.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect();
+        assert!(utf16.len() > 100 && utf16.len() % 2 == 0);
+    }
+    #[test] fn portable_payload_rejects_invalid_entries_and_cleans_stage() {
+        use zip::{write::FileOptions, ZipWriter, CompressionMethod};
+        fn artifact_for(zip_path: &std::path::Path) -> TauriArtifact {
+            let bytes=std::fs::read(zip_path).unwrap(); let mut hash=Sha256::new(); hash.update(&bytes);
+            TauriArtifact{target:"win32-x64".into(),kind:"portable".into(),filename:"portable.zip".into(),
+                url:"https://example.invalid/portable.zip".into(),sha256:format!("{:x}",hash.finalize()),size:bytes.len() as u64}
+        }
+        let dir=std::env::temp_dir().join(format!("hcmcl-portable-bad-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let opts=FileOptions::default().compression_method(CompressionMethod::Deflated);
+        // 路径穿越
+        let zip_path=dir.join("trav.zip");
+        let mut w=ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        w.start_file("../hcmcl-tauri.exe",opts).unwrap(); use std::io::Write; w.write_all(b"MZbad").unwrap(); w.finish().unwrap();
+        assert!(extract_portable_payload(&zip_path,&artifact_for(&zip_path)).is_err());
+        // 主程序不是 MZ
+        let zip_path=dir.join("badmz.zip");
+        let mut w=ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        w.start_file("pkg/hcmcl-tauri.exe",opts).unwrap(); w.write_all(b"notmz").unwrap();
+        w.start_file("pkg/portable.flag",opts).unwrap(); w.write_all(b"").unwrap(); w.finish().unwrap();
+        assert!(extract_portable_payload(&zip_path,&artifact_for(&zip_path)).is_err());
+        assert!(!dir.join("portable-payload").exists());
+        // 缺少 portable.flag
+        let zip_path=dir.join("noflag.zip");
+        let mut w=ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        w.start_file("hcmcl-tauri.exe",opts).unwrap(); w.write_all(b"MZok").unwrap(); w.finish().unwrap();
+        assert!(extract_portable_payload(&zip_path,&artifact_for(&zip_path)).is_err());
+        let _=std::fs::remove_dir_all(&dir);
+    }
+    #[test] fn portable_payload_extracts_whitelisted_files_only() {
+        use zip::{write::FileOptions, ZipWriter, CompressionMethod};
+        let dir=std::env::temp_dir().join(format!("hcmcl-portable-test-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip_path=dir.join("portable.zip");
+        let mut writer=ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let opts=FileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name,bytes) in [
+            ("Portable-0.8.9-dev1-x64/hcmcl-tauri.exe", b"MZfake".as_slice()),
+            ("Portable-0.8.9-dev1-x64/portable.flag", b"".as_slice()),
+            ("Portable-0.8.9-dev1-x64/easytier/easytier-core.exe", b"MZcore".as_slice()),
+            ("Portable-0.8.9-dev1-x64/unrelated.txt", b"ignored".as_slice()),
+        ] { writer.start_file(name,opts).unwrap(); use std::io::Write; writer.write_all(bytes).unwrap(); }
+        writer.finish().unwrap();
+        let bytes=std::fs::read(&zip_path).unwrap(); let mut hash=Sha256::new(); hash.update(&bytes);
+        let artifact=TauriArtifact{target:"win32-x64".into(),kind:"portable".into(),filename:"portable.zip".into(),
+            url:"https://example.invalid/portable.zip".into(),sha256:format!("{:x}",hash.finalize()),size:bytes.len() as u64};
+        let stage=extract_portable_payload(&zip_path,&artifact).unwrap();
+        assert!(stage.join("hcmcl-tauri.exe").is_file());
+        assert!(stage.join("portable.flag").is_file());
+        assert!(stage.join("easytier/easytier-core.exe").is_file());
+        assert!(!stage.join("unrelated.txt").exists());
+        assert!(!stage.join("easytier/easytier-cli.exe").exists());
+        // 再次解压同一缓存目录应被拒绝，避免覆盖旧暂存。
+        assert!(extract_portable_payload(&zip_path,&artifact).is_err());
+        let _=std::fs::remove_dir_all(&dir);
     }
     #[test]fn tauri_update_never_falls_back_to_electron() {
         let electron=json!({"version":"9.0.0","url":"https://example.invalid/electron.exe","installerUrl":"https://example.invalid/old.exe","portableUrl":"https://example.invalid/old.zip"});
-        assert!(selected_update(&electron,"win32-x64").is_none());
+        assert!(selected_update(&electron,"win32-x64",false).is_none());
         let url=update_url(&json!({"serverUrl":"http://127.0.0.1/shared"})).unwrap();
         let query:HashMap<_,_>=url.query_pairs().into_owned().collect();assert_eq!(query.get("runtime").map(String::as_str),Some("tauri-v2"));assert_eq!(query.get("target"),Some(&release_target()));assert!(!query.contains_key("product"));
         let mut release=electron;release["tauriArtifacts"]=json!([fixture_artifact("linux-x64","appimage","HCMCL.AppImage"),fixture_artifact("win32-x64","nsis","HCMCL-setup.exe")]);
-        let picked=selected_update(&release,"win32-x64").unwrap();assert_eq!(picked["filename"],"HCMCL-setup.exe");assert_eq!(picked["runtime"],"tauri-v2");assert!(picked.get("installerUrl").is_none());
+        let picked=selected_update(&release,"win32-x64",false).unwrap();assert_eq!(picked["filename"],"HCMCL-setup.exe");assert_eq!(picked["runtime"],"tauri-v2");assert!(picked.get("installerUrl").is_none());
         let mut invalid=fixture_artifact("win32-x64","nsis","HCMCL.exe");
         for key in ["runtime","sha256","filename","url","size"] {
             let old=invalid[key].clone();invalid[key]=match key{"size"=>json!(UPDATE_CAP+1),"runtime"=>json!("electron"),"sha256"=>json!("00"),"filename"=>json!("../HCMCL.exe"),_=>json!("http://example.invalid/installer.exe")};
@@ -1311,7 +1640,7 @@ mod tests{
             "url":long_url,"sha256":"ab".repeat(32),"size":4096});
         assert!(artifact["filename"].as_str().unwrap().len() <= 180);
         let remote = json!({"version":"0.8.0-dev3","tauriArtifacts":[artifact]});
-        let selected = selected_update(&remote,"win32-x64").expect("PHP 已接受的合法产物不能被客户端丢弃");
+        let selected = selected_update(&remote,"win32-x64",false).expect("PHP 已接受的合法产物不能被客户端丢弃");
         assert_eq!(selected["filename"],remote["tauriArtifacts"][0]["filename"]);
         assert_eq!(selected["url"],remote["tauriArtifacts"][0]["url"]);
     }
