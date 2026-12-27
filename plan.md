@@ -3667,14 +3667,14 @@ CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64�
 ## 116. 0.9.0 正式版全平台发布（2026-12-27）
 
 **实现**：
-- 主版升级到正式版 `0.9.0`，Android `versionCode` 递增至 10020；README 与 `CHANGELOG.md` 收录插件系统和桌面 / 移动浮层改进。
-- 更新 `.github/workflows/build-tauri.yml` 的 Draft Release 正文，使其只包含与 `CHANGELOG.md` 一致的版本标题与更新条目；安装包清单由附件提供。
+- 主版升级到正式版 `0.9.0`，Android `versionCode` 递增至 10020；README 与 `CHANGELOG.md` 收录插件系统、导航管理、首页内存分配、玻璃主题滑块和桌面 / 移动浮层改进；dev2 两条修复记录保留在正式版小节之后。
+- 更新 `.github/workflows/build-tauri.yml`：按 tag 精确提取 `CHANGELOG.md` 对应版本的条目作为 Draft Release 正文；缺少条目则阻止汇总。商店提交包继续从 Release 附件中排除。
 - 桌面发布矩阵：Windows x64 / x86 / arm64（NSIS、MSI、便携 ZIP、自签 MSIX）；Linux x86_64 / aarch64（deb、AppImage）与 armv7l（deb）；macOS x86_64 / aarch64（dmg）。
 
 **验证**：
 - `npm run build:plugins`、`npm run typecheck` 通过；全量 28 个 `scripts/test-*.mjs` 为 **489 通过 / 0 失败**。
 - `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- plugins:: channels_are_exact_and_separated homepage::protocol::`：13 通过 / 0 失败。
 - 本机 Windows x64 NSIS 与 MSI 均构建成功，`7z t` 均通过。NSIS **17,688,141 B**，SHA-256 `0EBCB09C9FE0673F42551CA416867905B7B18DF77131731CE75FECF27481AED2`；MSI **25,456,640 B**，SHA-256 `5EA9D94BEB6F34AE7D9D55A7ABA88EB3D530AD4B75164D1A6287BA0C94ACB7B8`。NSIS / MSI 目录完整性检查分别为 46 / 5 项，均为 0 Low。
-- GitHub 全架构构建尚待推送 `v0.9.0` tag 后执行；正式发布前须逐一确认 Windows、Linux、macOS 目标产物齐全。
+- `main` 与 `v0.9.0` tag 已推送，均指向 `42d99d0c0619d1b1948ef8516ca4d4af421bb55a`。GitHub Actions run `52078028891`（[查看运行](https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/actions/runs/52078028891)）正在构建全平台。
 
-**发布状态**：尚未创建 `v0.9.0` tag；本机 x64 两种 Windows 安装包通过。其余架构核对通过后正式发布 GitHub Release。Android 本轮不由该 GitHub Actions 工作流构建或上传。
+**发布状态**：等待 Actions 各架构成功并核对完整 Release 附件；通过后再发布 Draft。Android 本轮不由该 GitHub Actions 工作流构建或上传。
