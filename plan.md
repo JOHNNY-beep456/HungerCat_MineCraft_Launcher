@@ -3589,3 +3589,92 @@ CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64�
 - 通过推送标签 `v0.8.9` 触发 `.github/workflows/build-tauri.yml`：Windows x64 / x86 / arm64（NSIS、MSI、便携 ZIP、MSIX + 自签证书）、Linux x86_64 / aarch64（deb / AppImage）与 armv7l（deb）、macOS x86_64 / aarch64（dmg）。
 - 工作流 run `51931770377` 全部成功（2026-12-26）：Windows x64 / x86 / arm64、Linux x86_64 / aarch64 / armv7l、macOS x86_64 / aarch64 与 Draft Release 汇总均通过；产物共 25 个，覆盖 NSIS / MSI / 便携 ZIP / MSIX + 证书、deb / AppImage、dmg（商店上传包不进入 Release）。
 - Draft Release `v0.8.9` 已核对并发布为正式 Latest Release：`https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/releases/tag/v0.8.9`（发布时间 2026-12-26T10:36:37Z）；Release 正文只保留 `0.8.9` 更新日志条目。文档回填提交单独推送 `main`，不移动 `v0.8.9` 标签。
+
+## 112. 0.8.10-dev1 玻璃主题动态反光与 Windows x64 安装包（2026-12-27）
+
+**实现**：
+- 五处版本文件同步至 `0.8.10-dev1`，Android `versionCode` 9904 → 9905。本次仅构建 Windows x64 NSIS。
+- 液态玻璃与模糊玻璃共用窗口坐标，取消最近边缘投影。镜面与柔光的半径分别为 32 / 115px 和 52 / 160px，影响范围分别为 170px 和 210px。控件、侧栏、卡片、弹窗按类型分配亮度，嵌套面板再乘 0.65。原生输入框用 `border-area` 裁剪，旧 WebView 回退到四条 1px 背景。
+- 环境光晕与镜边共用一条动画帧循环，位置、淡入和淡出时间常数分别为 18 / 40 / 75ms。首帧前连续移动取最后一个坐标，静止后停止调度。禁用控件及其后代不参与反光。
+
+**验证**：
+- `npm run typecheck`、`npm run build:tauri:web` 通过。光源专项 41/41、主题与版本 60/60、三语 14/14。全量 28 个脚本中 22 个通过，共 443 条通过、34 条失败。用改动前的 `090b6a7` 对照，失败用例一致：`test-tauri-ai-hud` 4、`test-tauri-android-launcher` 1、`test-tauri-homepage` 2、`test-tauri-log-forwarding` 16、`test-tauri-mobile-debug-host` 1、`test-tauri-progress` 10。
+- 从最终 NSIS 解出主程序，使用临时便携配置、空账号和独立 WebView2 159 数据目录，1200×800、缩放 100%。两种主题的深浅色均检查首页侧栏、设置卡片和首帧坐标（连续输入 120、160、260，首帧 x=260，入口 `App-DBxaUk-6.js`）。
+- 在同一窗口中注入临时控件并模拟指针。隔离环境光晕后，四组截图中 36px 高输入框的上下边框在光源位于中线时同时变亮，内部采样区 RGB 差值均为 0，聚焦后保留焦点环。按钮边缘亮度随距离单调下降，分别在 170px / 210px 降至 0。离窗后光晕和镜边变量清空。液态深色与模糊浅色另测相邻控件、禁用分段、嵌套衰减，以及模拟减少动态效果、降低透明度、高对比度的关闭和恢复。
+
+**最终产物**：包含首帧修正的同版本重打包 `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.10-dev1_x64-setup.exe`，17,589,053 B / 16.77 MiB，SHA-256 `0f92116ef64a5d8d7a3ea877ecdaceca466d2ce4924478b0695c12874d7ca158`。`7z t` 通过；包内主程序及两个 EasyTier 程序的 PE machine 均为 `0x8664`。NSIS 目录完整性检查 43 项 / 0 Low。安装包未签名，未发布。
+
+**未验证**：未执行安装或覆盖升级；未在旧版 WebView2、不同 DPI 或低端设备上人工验证跟手感与帧率。
+
+## 113. 首页内存条与全主题滑块手柄优化（保持 0.8.10-dev1，2026-12-27）
+
+**实现**：
+- `HomePage.tsx` 的内存条以 `--mem-start` / `--mem-end`（0..1）统一驱动已用段、预留段和手柄；预留段与手柄使用主题色，系统占用改为低饱和中性色，下方图例展示已用 / 预留 / 剩余。拖动时手柄跟随指针并显示浮动数值提示，提示借用图例位置并限制在轨道左右端点内。
+- 绘制和拖动共用同一量程：已知内存时为物理总量，探测失败时为备用上限减 1024 MB。中段仍按 512 MB 对齐，拖到上下限直接抵达端点（上限不一定 512 对齐）；保留只认拖动不改单击、Shift 加速、Home / End 和自动分配算法。按下时冻结系统内存采样，松开 / 失焦 / 指针捕获丢失时恢复并应用最新采样；只有自动分配（220ms）和采样刷新（250ms）启用位置过渡。
+- 桌面命中区 32px / 触屏 44px；内存检测失败或可用不足 1 GB 时保留可调节说明或禁用并提示。新增 `home.memUsed` / `home.memRemaining` / `home.memLow` 三语文案。
+- `index.css` 将原生 range 与内存条手柄统一为 `--thumb-*` 令牌：各主题拥有独立造型，默认悬停 1.08 / 按下 1.12 倍率反馈；12 套主题（含 frosted / Material expressive）分别适配，极简模式退回扁平样式。新增键盘焦点、高对比度边框、强制色配色与减少动态效果（同时关闭手柄、分段和提示过渡）。
+- `liquid-glass-light.ts` 把 `.mem-bar` 与 `input.hc-range` 纳入固定框测量；液态 / 模糊玻璃用 `--mem-position` / `--hc-range-ratio` 换算移动手柄的局部坐标，复用双层径向镜边，极简 / 减少动效 / 降低透明度 / 高对比度 / 无 `backdrop-filter` 时关闭反光。
+
+**验证**：
+- `npm run typecheck` 通过；`npm run build:tauri:web` 随 NSIS 构建通过。`test-theme-sliders.mjs` 70/0（新增手柄共用、拖动量程、提示边界、低内存、三语、命中区、强制色、减少动态效果等断言），`test-liquid-glass-light.mjs` 43/0（新增滑杆固定框测量断言），`test-i18n.mjs` 14/0。
+- 全量 28 个脚本：22 个通过、6 个既有失败共 34 条，总计 455 通过 / 34 失败；与改动前相同六项（`test-tauri-ai-hud` 4、`test-tauri-android-launcher` 1、`test-tauri-homepage` 2、`test-tauri-log-forwarding` 16、`test-tauri-mobile-debug-host` 1、`test-tauri-progress` 10）。
+- 从最终 NSIS 解出的主程序在独立便携配置 / 空账号 / WebView2 159 数据目录下，以 1180×800、缩放 100% 实测：单击不改值，拖动按轨道比例响应，指针捕获在轨道外仍持续更新，左右极限夹紧并贴齐端点；自动与刷新过渡为 0.22s / 0.25s，拖动为 0s；键盘 512 / Shift 2048 / Home / End、失焦取消正常。
+- 逐一渲染 27 组主题深浅色组合及 17 组拖动提示截图，确认手柄居中、图例与三段配色、提示位于轨道内且不被裁切；262px 窄布局不挤压标题。模拟触屏命中区 44px；减少动态效果关闭全部过渡与反光；强制色保留分段边界和手柄。
+
+**最终产物**（同版本号重打，覆盖此前安装包）：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.8.10-dev1_x64-setup.exe`，17,589,969 B / 16.77 MiB，SHA-256 `530555ce4e7bb6399a0f29da2cb0a4526070724847c928590d11f7f5fc49f458`。`7z t` 通过；包内主程序与两个 EasyTier 程序 PE machine 均为 `0x8664`（卸载器为 `0x014c`）；NSIS 目录完整性检查 43 项 / 0 Low。版本五处未改动，仍为 `0.8.10-dev1` / Android `versionCode` 9905。安装包未签名，未发布。
+
+**未验证**：未执行安装或覆盖升级；未在旧版 WebView2、不同 DPI、低端设备或真实触屏上人工确认手感、帧率与触控体验；真实设置页与联机页滑杆以同一 `.hc-range` 结构渲染核对，未逐页点击操作。
+
+## 114. 0.9.0-dev1 主版合并 CE 桌面插件系统（2026-12-27）
+
+**实现**：
+- `package.json`、`package-lock.json`、`src-tauri/{tauri.conf.json,Cargo.toml,Cargo.lock}` 的主版版本统一为 `0.9.0-dev1`，Android `versionCode` 10000。保留主版自动更新和 §112–113 的界面改动，CE 独立仓库不参与构建。
+- `src-tauri/src/plugins.rs` 和 `plugins/` 接入 14 个插件操作通道和 `plugins:changed`。本地包使用文件选择授权；市场复用 CE `/api/v1/market/`，核对大小、SHA-256、插件 ID 和版本，更新检查只提交市场来源。注册表、安装和私有存储串行操作，启停、卸载、打开页面与存储请求均核对安装修订号。卸载默认保留按 ID 隔离的 JSON 数据。
+- 插件页面在 `sandbox="allow-scripts"` 中运行，使用单次文档票据、资源协议、CSP、WebView2 子框架导航检查和独立 `MessageChannel`。`window.hcm` 只映射已授权的能力；本地模式禁用市场和插件外部联网。安装和更新后逐项确认权限与网络来源，旧授权和首页选择不会自动继承。
+- `builtin-plugins/` 与 `plugins/provider.tsx` 统一内置页及外部页的可见性、排序、首页选择和导航。首页、设置、插件管理受保护；自定义主页优先。市场、管理器与外部页面懒加载，移动端不加载外部插件。三语 `plugins.json` 各 75 键。新增 `packages/plugin-{manifest,sdk,cli}` 和 [插件开发指南](docs/plugin-development.md)。
+- 首轮 WebView2 验证发现两处问题：Tauri 把 `window.confirm()` 替换为异步函数，原判断会直接进入确认分支，随后收到了原生调用拒绝；改由 `PluginDialog` 显式确认。主文档的玻璃滤镜 SVG 行内样式受 nonce CSP 拦截，改用 SVG 尺寸属性和已获准的样式块。
+
+**验证**：
+- `npm run build:plugins` 和 `npm run typecheck` 通过。使用 CLI 创建、校验并打包 `org.example.sample` 的 1.0.0 和 1.1.0，核对开发指南示例、15 个无效清单及 CE v1 网络权限兼容写法。
+- `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- plugins:: channels_are_exact_and_separated homepage::protocol::`：13 通过 / 0 失败，包括清单、安装更新、过期修订号卸载拒绝、帧票据、主页协议和回环 HTTP 市场下载及更新筛选。
+- 全量 28 个 `scripts/test-*.mjs`：22 个通过、6 个失败，455 通过 / 34 失败，失败脚本及条数与 §113 相同（AI HUD 4、Android 启动器 1、主页 2、日志转发 16、移动调试宿主 1、进度 10）。三语 14/0、AI 聊天路由 3/0、滑块 70/0、玻璃光源 43/0。三语 `plugins.json` 各 75 键，键与占位符一致，所有内置页导航键均可解析。
+- 从最终 NSIS 解出的主程序在独立便携配置、空账号、WebView2 159 数据目录下实测（普通窗口 1200×800；Win10 桌面按全屏 2560×1440）：本地模式拦截市场请求，内置页可启停和排序；原生文件选择安装 1.0.0 后保持禁用、逐项授权启用；更新到 1.1.0 后默认禁用并重新确认三项权限；外部页面沙箱、SDK 通信、未授权能力拒绝、私有 JSON 写入 / 读取 / 删除；插件首页与导航顺序跨重启保留；批量禁用和卸载的取消、Esc 与确认路径均有效（取消 / Esc 不改状态或首页）；一键禁用后恢复内置首页；卸载后保留 `plugins/data/org.example.sample.json`。
+- 同一最终包验证横向导航顺序、Win10 桌面图标顺序及双击打开插件管理页、TUI `page` / `page _plugins` / `gui` 与繁体中文界面。最终一轮不再出现 `Runtime.exceptionThrown` 或 CSP 违规日志。普通模式下请求线上市场返回 `{ total: 0, count: 0 }`，市场页显示无插件。
+
+**最终产物**：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.9.0-dev1_x64-setup.exe`，**17,692,881 B / 16.87 MiB**，SHA-256 `5A6B9A3C4B09D1AABE317E8501254F57871D6D14DAA0274B08A051570A96DA76`，未签名。`7z t` 通过；包内主程序与两个 EasyTier 程序 PE machine 均为 `0x8664`（卸载器 `0x014c`）；NSIS 目录完整性检查 **44 个对象 / 0 Low**；`App-*.js` 183.08 kB。
+
+**未验证**：未执行正式 NSIS 安装、覆盖升级或卸载；未启动真实游戏或登录真实账号；线上市场暂无商品，真实市场插件下载 / 更新未端到端验证（固定回环 HTTP 测试覆盖校验、下载和更新筛选）；自定义主页优先于插件首页仅走源码路径核对，未配置自定义主页实机对比；macOS / Linux / Android 未构建或实机验证，Android 仅更新 `versionCode` 10000；旧版 WebView2、其它 DPI 及真实用户数据迁移未验证。
+
+## 115. 0.9.0-dev2 修复 Tauri 专项测试并补齐浮层样式（2026-12-27）
+
+**实现**：
+- 版本统一升至 `0.9.0-dev2`：`package.json`、`package-lock.json` 的两个版本字段、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`；Android `versionCode` 升至 10010。README、更新日志、协作规则和开发文档已同步。
+- `index.css` 补齐移动原生日志对话框和 Tauri AI HUD 样式：全屏模态层使用 safe-area 内边距，按钮最小触控尺寸 44px；AI HUD 使用独立命名空间，桌面透明页与内嵌卡片分别布局，支持窄屏、文本截断和 reduced-motion。
+- 修正专项测试：入口 VM 夹具模拟平台标记、DOM 和启动时钟；主页、日志转发和下载进度测试加载真实 `backend-text.ts`；Android 构建入口断言覆盖通用和分架构脚本；进度测试覆盖实际插件通道数、来源参数和错误本地化路径。
+
+**验证**：
+- `npm run build:plugins`、`npm run typecheck` 均通过。
+- 全量 28 个 `scripts/test-*.mjs`：**28 个通过，489 通过 / 0 失败**。此前 34 条失败分别由 VM 依赖 / DOM 夹具遗漏、Android 脚本期望落后及缺失 CSS 规则造成，本轮均已修复并通过。
+- `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- plugins:: channels_are_exact_and_separated homepage::protocol::`：13 通过 / 0 失败。
+- `npm run build:tauri:web` 随 Windows x64 构建通过；`App-*.js` 183.08 kB。`npx tauri build --bundles nsis` 完成，安装包 `7z t` 通过（12 个文件）；包内主程序和 EasyTier `core/cli` 为 `0x8664`，卸载器为 `0x014c`。NSIS 目录完整性检查 45 项 / 0 Low。
+- Cargo 构建报告 115 条编译警告，并提示 bin / lib 的 `hcmcl_tauri.pdb` 输出名冲突；构建仍成功，尚未逐条清理这些警告。
+- 六处产品版本字段均为 `0.9.0-dev2`，Android `versionCode` 为 10010。
+
+**最终产物**：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.9.0-dev2_x64-setup.exe`，**17,690,161 B / 16.87 MiB**，SHA-256 `558F50164DBCB8586720B22861D36BBABC45DB5C39F015E4A7A16114FFC27218`，未签名，未发布。
+
+**未验证**：未安装或启动本次 dev2 包进行交互烟测；未用真实 Android 设备验证本次界面样式或安装包。NSIS 容器、内含 PE 架构、Web 前端构建与离线测试均通过，但不能代替安装升级、真实 WebView2 / 触屏外观、真实账号、Minecraft 启动或线上市场端到端验收。macOS / Linux 也未在本机构建。
+
+## 116. 0.9.0 正式版全平台发布（2026-12-27）
+
+**实现**：
+- 主版升级到正式版 `0.9.0`，Android `versionCode` 递增至 10020；README 与 `CHANGELOG.md` 收录插件系统和桌面 / 移动浮层改进。
+- 更新 `.github/workflows/build-tauri.yml` 的 Draft Release 正文，使其只包含与 `CHANGELOG.md` 一致的版本标题与更新条目；安装包清单由附件提供。
+- 桌面发布矩阵：Windows x64 / x86 / arm64（NSIS、MSI、便携 ZIP、自签 MSIX）；Linux x86_64 / aarch64（deb、AppImage）与 armv7l（deb）；macOS x86_64 / aarch64（dmg）。
+
+**验证**：
+- `npm run build:plugins`、`npm run typecheck` 通过；全量 28 个 `scripts/test-*.mjs` 为 **489 通过 / 0 失败**。
+- `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- plugins:: channels_are_exact_and_separated homepage::protocol::`：13 通过 / 0 失败。
+- 本机 Windows x64 NSIS 与 MSI 均构建成功，`7z t` 均通过。NSIS **17,688,141 B**，SHA-256 `0EBCB09C9FE0673F42551CA416867905B7B18DF77131731CE75FECF27481AED2`；MSI **25,456,640 B**，SHA-256 `5EA9D94BEB6F34AE7D9D55A7ABA88EB3D530AD4B75164D1A6287BA0C94ACB7B8`。NSIS / MSI 目录完整性检查分别为 46 / 5 项，均为 0 Low。
+- GitHub 全架构构建尚待推送 `v0.9.0` tag 后执行；正式发布前须逐一确认 Windows、Linux、macOS 目标产物齐全。
+
+**发布状态**：尚未创建 `v0.9.0` tag；本机 x64 两种 Windows 安装包通过。其余架构核对通过后正式发布 GitHub Release。Android 本轮不由该 GitHub Actions 工作流构建或上传。

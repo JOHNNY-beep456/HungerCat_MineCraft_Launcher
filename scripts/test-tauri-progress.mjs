@@ -49,8 +49,14 @@ function fixture({ held = false, rejected = false, marker = nativeDocumentMarker
     }
   }
   const types = load('src/tauri/types.ts', {}, context)
-  const native = load('src/tauri/native-invoke.ts', { '@tauri-apps/api/core': core }, context)
+  const backendText = load('src/shared/backend-text.ts', {}, context)
+  backendText.setBackendLanguage('en')
+  const native = load('src/tauri/native-invoke.ts', {
+    '@tauri-apps/api/core': core,
+    '@shared/backend-text': backendText
+  }, context)
   const transport = load('src/tauri/transport.ts', {
+    '@shared/backend-text': backendText,
     './types': types,
     './native-invoke': native,
     '@tauri-apps/api/core': core,
@@ -222,13 +228,14 @@ await test('新对话只清历史而不取消聊天或独立转写', () => {
   assert.ok(!resetBranch.includes('cancel_checked'), 'reset 不得取消独立转写')
 })
 
-await test('两种导入保持可选名称和目录的位置参数，空值不移位', async () => {
+await test('两种导入保持可选名称、目录和来源的位置参数，空值不移位', async () => {
   const current = fixture()
+  const origin = { source: 'modrinth', slug: 'fixture', versionId: 'v1', versionNumber: '1.0' }
   await current.api.modpack.import('hcmcl-pack-download:fixture', undefined, 'default')
-  await current.api.modpack.importFromUrl('https://example.invalid/pack.zip', 'pack.zip', ' 自定义实例 ', 'other')
+  await current.api.modpack.importFromUrl('https://example.invalid/pack.zip', 'pack.zip', ' 自定义实例 ', 'other', origin)
   assert.deepEqual(clean(current.calls), [
-    { command: 'launcher_call', args: { channel: 'modpack:import', args: ['hcmcl-pack-download:fixture', null, 'default'] } },
-    { command: 'launcher_call', args: { channel: 'modpack:importFromUrl', args: ['https://example.invalid/pack.zip', 'pack.zip', ' 自定义实例 ', 'other'] } }
+    { command: 'launcher_call', args: { channel: 'modpack:import', args: ['hcmcl-pack-download:fixture', null, 'default', null] } },
+    { command: 'launcher_call', args: { channel: 'modpack:importFromUrl', args: ['https://example.invalid/pack.zip', 'pack.zip', ' 自定义实例 ', 'other', origin] } }
   ])
   current.dispose()
 })
@@ -270,7 +277,7 @@ await test('监听注册失败明确拒绝调用而不是静默丢失进度', as
   current.dispose()
 })
 
-await test('订阅异常隔离且原239公开契约保留，内部语音快照单独计数', async () => {
+await test('订阅异常隔离，公开通道与内部快照、拖动通道分开计数', async () => {
   const current = fixture()
   const received = []
   current.api.modpack.onProgress(() => { throw new Error('fixture subscriber failed') })
@@ -286,11 +293,15 @@ await test('订阅异常隔离且原239公开契约保留，内部语音快照�
   const internalMiniDrag = 'mp:miniDrag'
   assert.equal(current.types.launcherCallChannels.filter((channel) => channel === internalMultiplayerHud).length, 1)
   assert.equal(current.types.launcherCallChannels.filter((channel) => channel === internalMiniDrag).length, 1)
-  assert.equal(current.types.launcherCallChannels.filter((channel) => ![internalVoice, internalMultiplayerHud, internalMiniDrag].includes(channel)).length, 214)
+  assert.equal(current.types.launcherCallChannels.filter((channel) => ![internalVoice, internalMultiplayerHud, internalMiniDrag].includes(channel)).length, 238)
   assert.equal('hudState' in current.api.mp, false, '内部投影不增加共享 LauncherApi 方法')
   assert.equal('miniDrag' in current.api.mp, false, '内部拖动不增加共享 LauncherApi 方法')
   assert.equal(current.types.launcherSendChannels.length, 2)
-  assert.equal(current.types.launcherEventChannels.filter((channel) => channel !== internalVoice).length, 23)
+  assert.equal(current.types.launcherEventChannels.filter((channel) => channel !== internalVoice).length, 24)
+  assert.deepEqual(Array.from(current.types.launcherEventChannels).filter((channel) => channel.startsWith('plugins:')), ['plugins:changed'])
+  const pluginCalls = Array.from(current.types.launcherCallChannels).filter((channel) => channel.startsWith('plugins:'))
+  assert.equal(pluginCalls.length, 14)
+  assert.deepEqual(pluginCalls.sort(), Object.keys(current.api.plugins).filter((key) => key !== 'onChanged').map((key) => `plugins:${key}`).sort())
   assert.equal('voiceState' in current.api.ai, false, '内部快照不增加共享 LauncherApi 方法')
   current.dispose()
 })

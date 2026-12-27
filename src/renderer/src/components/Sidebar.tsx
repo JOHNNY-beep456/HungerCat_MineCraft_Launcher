@@ -1,76 +1,11 @@
 import { motion } from 'motion/react'
-import { useSyncExternalStore } from 'react'
+import { usePluginNav } from '../plugins/provider'
+import type { PageId } from '../builtin-plugins'
+export type { PageId } from '../builtin-plugins'
 import { Icon, Avatar } from './ui'
 import { useApp } from '../store'
 import { useRuntime } from '../runtime'
 import { useHomepageProbe } from '../pages/customhome/probe'
-import { isBaRecruitUnlocked, subscribeBaRecruitUnlock } from '../pages/ba-recruit/unlock'
-
-export type PageId =
-  | 'home'
-  | 'homepage'
-  | 'resources'
-  | 'instances'
-  | 'multiplayer'
-  | 'chat'
-  | 'downloads'
-  | 'accounts'
-  | 'settings'
-  | 'feedback'
-  | 'about'
-  /** BA 主题抽卡页：彩蛋永久解锁后仅在 BA 主题下显示。 */
-  | 'ba-recruit'
-
-/** 侧栏条目；实验性 Win10 桌面也用它生成桌面图标与开始菜单。
- *  label 仅作兜底，界面显示统一走 `t(\`nav.${id}\`)`。 */
-export const NAV: Array<{ id: PageId; label: string; icon: string }> = [
-  { id: 'home', label: '启动游戏', icon: 'home' },
-  { id: 'homepage', label: '主页', icon: 'palette' },
-  { id: 'resources', label: '资源下载', icon: 'cube' },
-  { id: 'instances', label: '实例', icon: 'box' },
-  { id: 'multiplayer', label: '联机', icon: 'globe' },
-  { id: 'chat', label: '对话', icon: 'message' },
-  { id: 'downloads', label: '进度', icon: 'download' },
-  { id: 'accounts', label: '账号', icon: 'user' },
-  { id: 'settings', label: '设置', icon: 'settings' },
-  { id: 'feedback', label: '反馈', icon: 'message' },
-  { id: 'about', label: '关于', icon: 'info' },
-  { id: 'ba-recruit', label: '抽卡', icon: 'box' }
-]
-
-/**
- * 按当前设置过滤出实际可见的导航项。
- *
- * 两处必须用同一份规则（侧栏 + 实验性 Win10 桌面），否则会出现
- * 「侧栏里没有联机、桌面上却有图标」的不一致。
- *   - 本地模式：隐藏依赖联网的「资源下载 / 进度 / 关于」；
- *   - 联机：实验性功能，默认隐藏，仅在设置里主动开启后才出现。
- */
-export function visibleNav(
-  settings: { mode: string; enableMultiplayer: boolean; aiEnabled: boolean; experimental?: string },
-  baRecruitUnlocked = isBaRecruitUnlocked()
-): typeof NAV {
-  return NAV.filter((n) => {
-    if (
-      n.id === 'ba-recruit' &&
-      (settings.experimental !== 'ba' || settings.mode === 'minimal' || !baRecruitUnlocked)
-    ) return false
-    if (settings.mode === 'local' && (n.id === 'resources' || n.id === 'downloads' || n.id === 'about' || n.id === 'chat')) {
-      return false
-    }
-    if (n.id === 'multiplayer' && !settings.enableMultiplayer) return false
-    if (n.id === 'chat' && !settings.aiEnabled) return false
-    return true
-  })
-}
-
-/** 某个页面当前是否可见（供路由兜底：不可见时退回主页）。 */
-export function isPageVisible(
-  settings: { mode: string; enableMultiplayer: boolean; aiEnabled: boolean; experimental?: string },
-  page: PageId
-): boolean {
-  return visibleNav(settings).some((n) => n.id === page)
-}
 
 export function Sidebar({
   active,
@@ -85,8 +20,7 @@ export function Sidebar({
   const { accounts, selectedAccount, settings, homepageUpdates, t } = useApp()
   const { downloads } = useRuntime()
   const probe = useHomepageProbe()
-  const baRecruitUnlocked = useSyncExternalStore(subscribeBaRecruitUnlock, isBaRecruitUnlocked, () => false)
-  const nav = visibleNav(settings, baRecruitUnlocked)
+  const nav = usePluginNav()
   // 主页联网核对不再弹窗：图标闪烁就是状态——闪=正在核对，持续闪=需要用户处理。
   const homePulsing = !!settings.homepageId && (probe.phase === 'checking' || probe.phase === 'attention')
   const homeTitle =
@@ -94,7 +28,7 @@ export function Sidebar({
 
   return (
     <aside className={`app-sidebar flex h-full flex-col gap-3 p-4 ${side === 'left' ? 'pr-1' : 'pl-1'}`}>
-      <nav className="glass-strong flex-1 rounded-[26px] p-2.5">
+      <nav className="glass-strong min-h-0 flex-1 overflow-y-auto rounded-[26px] p-2.5">
         <div className="flex flex-col gap-1">
           {nav.map((item) => {
             const isActive = active === item.id
@@ -121,7 +55,7 @@ export function Sidebar({
                 >
                   <Icon name={item.icon} size={19} className={item.id === 'home' && homePulsing ? 'nav-blink' : undefined} />
                 </span>
-                <span className="relative z-10 text-[14px] font-medium">{t(`nav.${item.id}`)}</span>
+                <span className="relative z-10 truncate text-[14px] font-medium" title={item.label}>{item.label}</span>
                 {item.id === 'downloads' && downloads.length > 0 && (
                   <span
                     className="relative z-10 ml-auto flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-bold text-white"
@@ -152,6 +86,7 @@ export function Sidebar({
       )}
 
       <button
+        disabled={!nav.some((item) => item.id === 'accounts')}
         onClick={() => onNavigate('accounts')}
         className="glass-strong flex items-center gap-2.5 rounded-[22px] p-2.5 no-drag transition-transform active:scale-[0.97]"
       >
@@ -190,8 +125,7 @@ export function TopNav({
   const { accounts, selectedAccount, settings, homepageUpdates, t } = useApp()
   const { downloads } = useRuntime()
   const probe = useHomepageProbe()
-  const baRecruitUnlocked = useSyncExternalStore(subscribeBaRecruitUnlock, isBaRecruitUnlocked, () => false)
-  const nav = visibleNav(settings, baRecruitUnlocked)
+  const nav = usePluginNav()
   const homePulsing = !!settings.homepageId && (probe.phase === 'checking' || probe.phase === 'attention')
   const homeTitle =
     !homePulsing ? undefined : probe.phase === 'checking' ? t('ch.checking') : t('ch.needsConfirm')
@@ -226,7 +160,7 @@ export function TopNav({
                   <Icon name={item.icon} size={18} className={item.id === 'home' && homePulsing ? 'nav-blink' : undefined} />
                 </span>
                 <span className="relative z-10 whitespace-nowrap text-[13px] font-medium">
-                  {t(`nav.${item.id}`)}
+                  {item.label}
                 </span>
                 {item.id === 'downloads' && downloads.length > 0 && (
                   <span
@@ -259,6 +193,7 @@ export function TopNav({
         )}
 
         <button
+          disabled={!nav.some((item) => item.id === 'accounts')}
           onClick={() => onNavigate('accounts')}
           className="flex shrink-0 items-center gap-2 rounded-full px-2 py-1 no-drag transition-transform active:scale-[0.97]"
         >

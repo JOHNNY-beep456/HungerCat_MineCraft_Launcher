@@ -276,10 +276,14 @@ try {
     assert.ok(!source.includes('catch ('))
   })
 
-  await test('两个 npm Android 入口先准备且保留原命令及架构参数', () => {
+  await test('npm Android 入口先准备工程，构建时准备运行时并保留目标架构', () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
     assert.equal(pkg.scripts['android:dev'], 'node scripts/prepare-tauri-android.mjs && tauri android dev')
-    assert.equal(pkg.scripts['android:build'], 'node scripts/prepare-tauri-android.mjs && tauri android build')
+    assert.equal(pkg.scripts['android:runtime'], 'node scripts/prepare-android-runtime.mjs')
+    assert.equal(pkg.scripts['android:build'], 'node scripts/prepare-tauri-android.mjs && npm run android:runtime && tauri android build')
+    for (const [arch, target] of [['arm64', 'aarch64'], ['x86', 'i686']]) {
+      assert.equal(pkg.scripts[`android:build:${arch}`], `node scripts/prepare-tauri-android.mjs && node scripts/prepare-android-runtime.mjs ${arch} && node scripts/build-android-boot.mjs && tauri android build --target ${target} --apk`)
+    }
   })
 
   await test('导入及所有准备分支未尝试执行外部进程或网络', () => {

@@ -47,6 +47,7 @@ console.log('\n原生 range：进度变量与全部入口')
   const ui = read('src/renderer/src/components/ui.tsx')
   ok('ui.tsx 导出 rangeStyle', /export function rangeStyle\s*\(/.test(ui))
   ok('rangeStyle 写入 --hc-range-fill', /--hc-range-fill/.test(ui))
+  ok('原生手柄光源与轨道使用同一份进度', ui.includes("'--hc-range-ratio': pct / 100") && css.includes('var(--hc-range-ratio, 0)'))
   ok('rangeStyle 夹紧到 0..100', /Math\.max\(0,\s*Math\.min\(100/.test(ui))
 
   let missing = []
@@ -70,10 +71,27 @@ console.log('\n首页内存分配条：结构由主题 CSS 接管')
 {
   const home = read('src/renderer/src/pages/HomePage.tsx')
   const start = home.indexOf('role="slider"')
-  const block = start >= 0 ? home.slice(start, home.indexOf('memInfo &&', start)) : ''
+  const block = start >= 0 ? home.slice(start, home.indexOf('className="mem-legend"', start)) : ''
   ok('包含 mem-bar 根节点', /className="mem-bar[^"]*"/.test(block))
   ok('包含 track / used / reserved / thumb 四层结构', ['mem-bar-track', 'mem-bar-used', 'mem-bar-reserved', 'mem-bar-thumb'].every((c) => block.includes(c)))
-  ok('thumb 跟随预留上限定位', /usedPct \+ reservedPct/.test(block))
+  ok('手柄与预留段末端共用比例，端点保留余量', block.includes('style={barStyle}') &&
+    home.includes("'--mem-end': Math.min(100, usedPct + reservedPct) / 100") &&
+    css.includes('--mem-position: clamp(0.01, var(--mem-end), 0.99)') &&
+    /\.mem-bar-thumb\s*\{[^}]*left: calc\(100% \* var\(--mem-position\)\)/.test(css))
+  ok('拖动距离与轨道共用量程，探测失败仍按预留值定位', home.includes('memInfo ? memInfo.total : memMax - 1024') &&
+    home.includes('memory - 1024, span') && home.includes('(dx / drag.width) * span'))
+  ok('中段按 512 MB 对齐，拖到上下限直接到达端点', home.includes('next >= memMax ? memMax') &&
+    home.includes('Math.round(next / 512) * 512') && home.includes("setMemory(1024)"))
+  ok('拖动时冻结采样并即时定位，自动和刷新才过渡', home.includes('drag ? drag.info : liveInfo') &&
+    block.includes("data-motion={drag ? 'direct' : memMotion}") && css.includes('--mem-time: 0ms') &&
+    css.includes("[data-motion='auto'] { --mem-time: 220ms") && css.includes("[data-motion='refresh'] { --mem-time: 250ms"))
+  ok('拖动提示限制在轨道两端之间', block.includes('className="mem-tip"') && /\.mem-tip\s*\{[^}]*left: clamp\(/.test(css))
+  ok('只接受主指针，取消 / 失去捕获 / 窗口失焦都能收尾', home.includes('!e.isPrimary') && home.includes('e.pointerId !== drag.id') &&
+    block.includes('onLostPointerCapture={onBarPointerUp}') && block.includes('onPointerCancel={onBarPointerUp}') && home.includes("removeEventListener('blur', cancel)"))
+  ok('已用 / 预留 / 剩余和低内存提示均有三语', ['zh-CN', 'zh-TW', 'en'].every((language) => {
+    const locale = JSON.parse(read(`src/renderer/src/i18n/locales/${language}/home.json`))
+    return ['memUsed', 'memReserved', 'memRemaining', 'memLow'].every((key) => locale[`home.${key}`] && home.includes(`t('home.${key}'`))
+  }))
   ok('不再写内联 background / transition', !/style=\{\{[^}]*background/.test(block) && !/transition:/.test(block))
   ok('保留指针与键盘处理', ['onPointerDown', 'onPointerMove', 'onPointerUp', 'onKeyDown'].every((h) => block.includes(h)))
 }
@@ -82,6 +100,10 @@ console.log('\n拖动条 CSS：基础 + 12 套皮肤 + 极简 / 动效降级')
 {
   ok('基础 hc-range 规则存在', /input\[type='range'\]\.hc-range\s*\{/.test(css))
   ok('基础 mem-bar 规则存在', /^\.mem-bar\s*\{/m.test(css))
+  ok('各主题在原生滑杆与内存条之间复用手柄', SKINS.slice(1).every((skin) => css.includes(`[data-skin='${skin}'] :is(.mem-bar, .hc-range)`)))
+  ok('桌面 32px / 触屏 44px 命中区，手柄不拦截指针', /\.mem-bar\s*\{[^}]*height: 32px/.test(css) &&
+    /@media \(pointer: coarse\)[^{]*\{[^}]*\.mem-bar \{ height: 44px/.test(css) && /\.mem-bar-thumb\s*\{[^}]*pointer-events: none/.test(css))
+  ok('高对比度和强制色保留手柄边界与预留段', css.includes('--thumb-border: 3px solid var(--text-primary)') && css.includes('--mem-reserved-bg: Highlight'))
   ok('glass 以基础规则为默认档，另有 frosted 玻璃罩覆写', /\[data-skin='glass'\]\[data-frosted='on'\] input\[type='range'\]\.hc-range\s*\{/.test(css))
   for (const skin of SKINS) {
     if (skin === 'glass') continue
@@ -91,7 +113,9 @@ console.log('\n拖动条 CSS：基础 + 12 套皮肤 + 极简 / 动效降级')
   }
   ok('Material expressive 档有加大手柄', /\[data-skin='material'\]\[data-material='expressive'\] input\[type='range'\]\.hc-range\s*\{/.test(css))
   ok('极简模式覆写 range 与 mem-bar', /\[data-skin\]\[data-mode='minimal'\] input\[type='range'\]\.hc-range\s*\{/.test(css) && /\[data-skin\]\[data-mode='minimal'\] \.mem-bar\s*\{/.test(css))
-  ok('减少动态效果关闭过渡', /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.mem-bar-thumb[\s\S]*?transition: none/.test(css))
+  ok('减少动态效果关闭手柄、分段与提示过渡', /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.mem-bar-thumb[\s\S]*?transition: none/.test(css) &&
+    /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.mem-bar \{[^}]*--mem-time: 0ms;[^}]*transition: none;/.test(css) &&
+    /\[data-reduced-motion='true'\][^}]*\.mem-bar \{[^}]*--mem-time: 0ms;/.test(css))
 }
 
 console.log('\n滚动条：12 套皮肤 + BA 资源切换条 + 极简模式')

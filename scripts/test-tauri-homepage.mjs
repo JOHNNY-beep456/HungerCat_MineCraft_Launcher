@@ -21,6 +21,7 @@ const modules = {
   sdk: 'src/renderer/src/pages/customhome/sdk.ts',
   constants: 'src/renderer/src/pages/customhome/constants.ts',
   security: 'src/renderer/src/pages/customhome/security.ts',
+  backendText: 'src/shared/backend-text.ts',
   native: 'src/tauri/native-invoke.ts'
 }
 const compiled = new Map()
@@ -47,7 +48,7 @@ function realm(setup) {
     cache.set(key, module)
     const require = (name) => {
       if (Object.prototype.hasOwnProperty.call(context.__stubs, name)) return context.__stubs[name]
-      const local = { './session': 'session', './constants': 'constants', './security': 'security' }[name]
+      const local = { './session': 'session', './constants': 'constants', './security': 'security', '@shared/backend-text': 'backendText' }[name]
       if (local) return load(local)
       throw new Error(`未声明的测试依赖：${name}`)
     }

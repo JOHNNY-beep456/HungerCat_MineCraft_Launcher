@@ -86,6 +86,10 @@ const ICON_PATHS: Record<string, ReactNode> = {
     </>
   ),
   chevronRight: <path d="M9 6l6 6-6 6" />,
+  chevronUp: <path d="m6 15 6-6 6 6" />,
+  chevronDown: <path d="m6 9 6 6 6-6" />,
+  pluginStore: <path d="M4 9v12h16V9M2 9l3-6h14l3 6a3 3 0 0 1-5 2 3 3 0 0 1-5 0 3 3 0 0 1-5 0 3 3 0 0 1-5-2ZM9 21v-6h6v6" />,
+  plugin: <path d="M4 4h5a3 3 0 1 1 6 0h5v5a3 3 0 1 0 0 6v5h-5a3 3 0 1 0-6 0H4v-5a3 3 0 1 1 0-6Z" />,
   chevronLeft: <path d="M15 6l-6 6 6 6" />,
   moon: <path d="M20 14A8 8 0 1110 4a6.5 6.5 0 0010 10z" />,
   sun: (
@@ -237,7 +241,7 @@ export function Icon({
       style={style}
       aria-hidden
     >
-      {ICON_PATHS[name] ?? null}
+      {Object.hasOwn(ICON_PATHS, name) ? ICON_PATHS[name] : ICON_PATHS.plugin}
     </svg>
   )
 }
@@ -281,7 +285,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 export function rangeStyle(value: number, min: number, max: number): CSSProperties {
   const span = max - min
   const pct = span > 0 ? Math.max(0, Math.min(100, ((value - min) / span) * 100)) : 0
-  return { '--hc-range-fill': `${pct.toFixed(2)}%` } as unknown as CSSProperties
+  return { '--hc-range-fill': `${pct.toFixed(2)}%`, '--hc-range-ratio': pct / 100 } as CSSProperties
 }
 
 /* ------------------------------------------------------------------ */
@@ -523,6 +527,7 @@ export function Segmented<T extends string>({
       className={`mica-well inline-flex items-center gap-1 rounded-xl p-1 ${
         scroll ? 'no-scrollbar min-w-0 max-w-full cursor-grab touch-pan-x select-none overflow-x-auto active:cursor-grabbing' : 'flex-wrap'
       }`}
+      aria-disabled={disabled || undefined}
       style={disabled ? { opacity: 0.5, pointerEvents: 'none' } : undefined}
       onPointerDown={(e) => {
         if (!scroll || disabled) return

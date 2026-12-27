@@ -103,7 +103,9 @@ export function createTauriTransport(options: TauriBridgeOptions = {}): TauriTra
       // 未指定的可选位置参数编码为 null；Rust 端应按 Option/默认值解析，不得移动参数位置。
       try {
         // 返回值里的三语文案（错误以外的状态文本）同样按当前界面语言解析。
-        return resolveBackendValue(await invoke<T>('launcher_call', { channel, args: encodedArgs }))
+        const result = await invoke<T>('launcher_call', { channel, args: encodedArgs })
+        // 清单、入口路径和私有 JSON 必须逐字往返，不能按三语提示改写用户数据。
+        return channel.startsWith('plugins:') ? result : resolveBackendValue(result)
       } catch (cause: unknown) {
         // Rust 拒绝值统一为「简体 / 繁體 / English」三语串，这里取出当前语言那段。
         throw localizeBackendError(cause)

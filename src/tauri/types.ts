@@ -6,6 +6,9 @@ import type {
 
 /** 既有公开方法与必要的 Tauri 内部快照共用固定白名单；内部快照不增加 LauncherApi 方法。 */
 export const launcherCallChannels = [
+  'plugins:list', 'plugins:read', 'plugins:installFile', 'plugins:installMarket', 'plugins:remove', 'plugins:setEnabled',
+  'plugins:storeGet', 'plugins:storeSet', 'plugins:storeRemove', 'plugins:marketList', 'plugins:marketDetail',
+  'plugins:marketUpdates', 'plugins:openFrame', 'plugins:closeFrame',
   'app:version', 'app:hardwareAccelerationBooted', 'app:relaunch',
   'debug:getLogs', 'debug:open', 'debug:close', 'debug:isEnabled', 'debug:submit',
   'auth:begin', 'auth:cancel', 'auth:refresh',
@@ -59,6 +62,7 @@ export const launcherSendChannels = ['debug:rendererLog', 'hud:setInteractive'] 
 export type LauncherSendChannel = typeof launcherSendChannels[number]
 
 export interface LauncherEventMap {
+  'plugins:changed': { kind: string; id: string }
   'debug:log': DebugLogEntry
   'auth:status': AuthStatus
   'forge:log': string
@@ -85,6 +89,7 @@ export interface LauncherEventMap {
   'music:lyricsState': NeteaseLyricsState
 }
 export const launcherEventChannels = [
+  'plugins:changed',
   'debug:log', 'auth:status', 'forge:log', 'resources:updated', 'resources:update-checked', 'download:progress',
   'manage:mods-updated', 'launch:event', 'homepage:nav-blocked', 'devmode:changed', 'modpack:progress', 'update:progress',
   'ai:toolRequest', 'ai:hudState', 'ai:ballExpanded', 'ai:voiceToggle', 'ai:voiceState', 'ai:launchRequest',

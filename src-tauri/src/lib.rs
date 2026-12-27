@@ -38,6 +38,7 @@ mod minecraft;
 mod modpack;
 /// MSIX / Microsoft Store 运行形态判定（见 `packaged.rs` 顶部的形态对照表）。
 mod packaged;
+mod plugins;
 mod path_alias;
 mod runtime;
 mod services;
@@ -358,6 +359,9 @@ async fn launcher_call_inner(
         return devmode::call(&app, &window, &channel, &args).await?.ok_or_else(|| "开发模式通道不可用 / 開發模式通道無法使用 / Development-mode channel is unavailable".to_string());
     }
     wait_for_storage(&app).await?;
+    if channel.starts_with("plugins:") {
+        return plugins::call(&app, &channel, &args).await;
+    }
     // 小窗只接收共享 Provider 的外观字段；后台读取也持有自己的生命周期票。
     if channel == "settings:get" && window.label() == "mini" {
         if !args.is_empty() { return Err("小窗外观参数无效 / 小視窗外觀參數無效 / Invalid mini window appearance arguments".into()); }
@@ -541,6 +545,7 @@ fn main_window_boundary(destroyed: bool, close_requested: bool, mobile: bool) ->
 
 fn cancel_main_domains(app: &tauri::AppHandle) {
     homepage::cancel_for_window(app);
+    app.state::<plugins::Frames>().clear();
     account_import::cancel_for_window(app);
     ai_voice::close(app);
     lyrics::close(app);
@@ -588,6 +593,8 @@ pub fn run() {
         .plugin(hardware_accel::init())
         .plugin(homepage::plugin())
         .register_asynchronous_uri_scheme_protocol("hc-homepage", homepage::protocol_response)
+        .register_asynchronous_uri_scheme_protocol("hcmplug", plugins::protocol_response)
+        .manage(plugins::Frames::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(mobile_security::init())
@@ -835,9 +842,10 @@ mod tests {
 
     #[test]
     fn channels_are_exact_and_separated() {
-        // types.ts 全量 225 = 公开 222 + 3 个内部通道（ai:voiceState / mp:hudState / mp:miniDrag）。
-        assert_eq!(CALL_CHANNELS.len(), 225);
-        assert_eq!(CALL_CHANNELS.iter().filter(|channel| !["ai:voiceState", "mp:hudState", "mp:miniDrag"].contains(channel)).count(), 222);
+        // 原有 227 个通道与插件宿主的 14 个通道；后台窗口仍按各自的窄白名单授权。
+        assert_eq!(CALL_CHANNELS.len(), 241);
+        assert_eq!(CALL_CHANNELS.iter().filter(|channel| channel.starts_with("plugins:")).count(), 14);
+        assert_eq!(CALL_CHANNELS.iter().filter(|channel| !["ai:voiceState", "mp:hudState", "mp:miniDrag"].contains(channel)).count(), 238);
         assert_eq!(SEND_CHANNELS.len(), 2);
         assert!(validate_request("settings:get", &[], CALL_CHANNELS).is_ok());
         assert!(validate_request("arbitrary:exec", &[], CALL_CHANNELS).is_err());

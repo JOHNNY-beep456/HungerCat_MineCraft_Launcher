@@ -21,6 +21,7 @@ const modules = {
   forwarding: 'src/renderer/src/log-forwarding.ts',
   transport: 'src/tauri/transport.ts',
   native: 'src/tauri/native-invoke.ts',
+  backendText: 'src/shared/backend-text.ts',
   types: 'src/tauri/types.ts'
 }
 const compiled = new Map()
@@ -50,7 +51,7 @@ function fixture() {
     cache.set(key, module)
     const require = (name) => {
       if (Object.prototype.hasOwnProperty.call(context.__stubs, name)) return context.__stubs[name]
-      const local = { './native-invoke': 'native', './types': 'types' }[name]
+      const local = { './native-invoke': 'native', './types': 'types', '@shared/backend-text': 'backendText' }[name]
       if (local) return load(local)
       throw new Error(`未声明的测试依赖：${name}`)
     }

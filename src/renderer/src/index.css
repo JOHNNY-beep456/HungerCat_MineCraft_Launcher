@@ -772,6 +772,36 @@ textarea.input {
    段里覆盖对应的 CSS 变量 / 轨道 / 滑块形状。原生 range 的已填充比例由
    React 通过行内 --hc-range-fill 传入（rangeStyle 辅助函数）。
    ==================================================================== */
+/* 同一皮肤的原生滑杆与内存条共用手柄；只变换手柄，命中区和数值定位保持稳定。 */
+:where(.hc-range, .mem-bar) {
+  --thumb-w: 18px;
+  --thumb-h: 18px;
+  --thumb-r: 50%;
+  --thumb-bg: #fff;
+  --thumb-border: 2px solid var(--fill-primary);
+  --thumb-relief: 0 1px 2px #0f172a26, 0 2px 5px #0f172a21;
+  --thumb-skew: 0deg;
+  --thumb-scale: 1;
+  --thumb-transform: skewX(var(--thumb-skew)) scale(var(--thumb-scale));
+  --thumb-halo: 0px;
+  --thumb-ink: var(--fill-primary);
+  --thumb-shadow: var(--thumb-relief), 0 0 0 var(--thumb-halo) color-mix(in srgb, var(--thumb-ink) 18%, transparent);
+  --thumb-time: 160ms;
+  --thumb-transition: transform var(--thumb-time) ease-out, box-shadow var(--thumb-time) ease-out,
+    background-color var(--thumb-time) ease-out, border-color var(--thumb-time) ease-out;
+}
+@media (hover: hover) {
+  :where(.hc-range:enabled, .mem-bar[aria-disabled='false']):hover {
+    --thumb-halo: 4px;
+    --thumb-scale: 1.08;
+    --thumb-time: 140ms;
+  }
+}
+:is(.hc-range:enabled:active, .mem-bar[data-pressed='true']) {
+  --thumb-halo: 6px;
+  --thumb-scale: 1.12;
+  --thumb-time: 100ms;
+}
 input[type='range'].hc-range {
   --hc-range-fill: 0%;
   --hc-range-track-h: 6px;
@@ -783,22 +813,12 @@ input[type='range'].hc-range {
   );
   --hc-range-track-border: 0;
   --hc-range-track-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.12);
-  --hc-range-thumb-w: 16px;
-  --hc-range-thumb-h: 16px;
-  --hc-range-thumb-r: 50%;
-  --hc-range-thumb-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--fill-primary) 82%, #ffffff) 0%,
-    var(--fill-primary) 100%
-  );
-  --hc-range-thumb-border: 2px solid #ffffff;
-  --hc-range-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.45);
-  --hc-range-thumb-transform: none;
+  --hc-range-inset: 0px;
   -webkit-appearance: none;
   appearance: none;
   display: block;
   box-sizing: border-box;
-  height: 26px;
+  height: 32px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -826,18 +846,18 @@ input[type='range'].hc-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   box-sizing: border-box;
-  width: var(--hc-range-thumb-w);
-  height: var(--hc-range-thumb-h);
-  margin-top: calc((var(--hc-range-track-h) - var(--hc-range-thumb-h)) / 2);
-  border-radius: var(--hc-range-thumb-r);
-  background: var(--hc-range-thumb-bg);
-  border: var(--hc-range-thumb-border);
-  box-shadow: var(--hc-range-thumb-shadow);
-  transform: var(--hc-range-thumb-transform);
-  cursor: grab;
-  transition: box-shadow 150ms ease, background-color 150ms ease, border-color 150ms ease, transform 120ms ease;
+  width: var(--thumb-w);
+  height: var(--thumb-h);
+  margin-top: calc((var(--hc-range-track-h) - var(--thumb-h)) / 2 - var(--hc-range-inset));
+  border-radius: var(--thumb-r);
+  background: var(--thumb-bg);
+  border: var(--thumb-border);
+  box-shadow: var(--thumb-shadow);
+  transform: var(--thumb-transform);
+  cursor: inherit;
+  transition: var(--thumb-transition);
 }
-input[type='range'].hc-range:active::-webkit-slider-thumb {
+input[type='range'].hc-range:enabled:active {
   cursor: grabbing;
 }
 input[type='range'].hc-range::-moz-range-track {
@@ -851,16 +871,21 @@ input[type='range'].hc-range::-moz-range-track {
 }
 input[type='range'].hc-range::-moz-range-thumb {
   box-sizing: border-box;
-  width: var(--hc-range-thumb-w);
-  height: var(--hc-range-thumb-h);
-  border-radius: var(--hc-range-thumb-r);
-  background: var(--hc-range-thumb-bg);
-  border: var(--hc-range-thumb-border);
-  box-shadow: var(--hc-range-thumb-shadow);
-  transform: var(--hc-range-thumb-transform);
-  cursor: grab;
-  transition: box-shadow 150ms ease, background-color 150ms ease, border-color 150ms ease, transform 120ms ease;
+  width: var(--thumb-w);
+  height: var(--thumb-h);
+  border-radius: var(--thumb-r);
+  background: var(--thumb-bg);
+  border: var(--thumb-border);
+  box-shadow: var(--thumb-shadow);
+  transform: var(--thumb-transform);
+  cursor: inherit;
+  transition: var(--thumb-transition);
 }
+input[type='range'].hc-range:enabled::-webkit-slider-thumb { cursor: grab; }
+input[type='range'].hc-range:enabled:active::-webkit-slider-thumb { cursor: grabbing; }
+input[type='range'].hc-range:enabled::-moz-range-thumb { cursor: grab; }
+input[type='range'].hc-range:enabled:active::-moz-range-thumb { cursor: grabbing; }
+.mem-bar:focus-visible,
 input[type='range'].hc-range:focus-visible {
   outline: 2px solid var(--fill-primary);
   outline-offset: 3px;
@@ -868,32 +893,60 @@ input[type='range'].hc-range:focus-visible {
 }
 
 /* ---- 首页内存分配条（role=slider，拖动改游戏预留内存） ---- */
+@property --mem-start {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+@property --mem-end {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+.mem-allocation {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.mem-value {
+  white-space: nowrap;
+  font-size: 17px;
+  font-weight: 600;
+}
+.mem-value > span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.mem-control {
+  --mem-used-bg: color-mix(in srgb, var(--text-primary) 44%, var(--surface-flat));
+  --mem-reserved-bg: var(--fill-primary);
+  --mem-line: var(--surface-flat);
+}
 .mem-bar {
-  --mem-track-h: 10px;
+  --mem-track-h: 8px;
   --mem-track-r: 999px;
   --mem-track-bg: var(--fill-secondary-hover);
   --mem-track-border: 0;
   --mem-track-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.12);
-  --mem-used-bg: var(--fill-primary);
-  --mem-reserved-bg: color-mix(in srgb, var(--fill-primary) 42%, transparent);
-  --mem-thumb-w: 16px;
-  --mem-thumb-h: 16px;
-  --mem-thumb-r: 50%;
-  --mem-thumb-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--fill-primary) 82%, #ffffff) 0%,
-    var(--fill-primary) 100%
-  );
-  --mem-thumb-border: 2px solid #ffffff;
-  --mem-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.45);
-  --mem-thumb-transform: translate(-50%, -50%);
+  --mem-position: clamp(0.01, var(--mem-end), 0.99);
+  --mem-time: 0ms;
   position: relative;
   display: block;
-  height: 24px;
+  height: 32px;
   cursor: ew-resize;
   touch-action: none;
   outline: none;
   border-radius: 999px;
+  transition: --mem-start var(--mem-time) ease-out, --mem-end var(--mem-time) ease-out;
+}
+.mem-bar[data-motion='auto'] { --mem-time: 220ms; }
+.mem-bar[data-motion='refresh'] { --mem-time: 250ms; }
+.mem-bar[aria-disabled='true'] {
+  cursor: not-allowed;
+  touch-action: auto;
+}
+.mem-bar[aria-disabled='true'] .mem-bar-thumb { opacity: 0.55; }
+@media (pointer: coarse) {
+  input[type='range'].hc-range, .mem-bar { height: 44px; }
 }
 .mem-bar-track {
   position: absolute;
@@ -906,40 +959,99 @@ input[type='range'].hc-range:focus-visible {
   transform: translateY(-50%);
   border-radius: var(--mem-track-r);
   background: var(--mem-track-bg);
+  pointer-events: none;
+}
+/* 边框覆盖在分段之上，保留完整轨道宽度用于指针换算。 */
+.mem-bar-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   border: var(--mem-track-border);
   box-shadow: var(--mem-track-shadow);
-  pointer-events: none;
 }
 .mem-bar-used {
   position: absolute;
   left: 0;
   top: 0;
   height: 100%;
+  width: calc(100% * var(--mem-start));
   background: var(--mem-used-bg);
-  transition: width 150ms;
+  box-shadow: inset -1px 0 var(--mem-line);
 }
 .mem-bar-reserved {
   position: absolute;
   top: 0;
   height: 100%;
+  left: calc(100% * var(--mem-start));
+  right: calc(100% * (1 - var(--mem-end)));
   background: var(--mem-reserved-bg);
-  transition: left 150ms, width 150ms;
 }
 .mem-bar-thumb {
   position: absolute;
   top: 50%;
   z-index: 1;
-  width: var(--mem-thumb-w);
-  height: var(--mem-thumb-h);
+  left: calc(100% * var(--mem-position));
+  width: var(--thumb-w);
+  height: var(--thumb-h);
   box-sizing: border-box;
-  transform: var(--mem-thumb-transform);
-  border-radius: var(--mem-thumb-r);
-  background: var(--mem-thumb-bg);
-  border: var(--mem-thumb-border);
-  box-shadow: var(--mem-thumb-shadow);
-  transition: left 150ms, box-shadow 150ms ease, background-color 150ms ease, transform 120ms ease;
+  transform: translate(-50%, -50%) var(--thumb-transform);
+  border-radius: var(--thumb-r);
+  background: var(--thumb-bg);
+  border: var(--thumb-border);
+  box-shadow: var(--thumb-shadow);
+  transition: var(--thumb-transition);
   pointer-events: none;
 }
+.mem-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  min-height: 26px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 20px;
+}
+.mem-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.mem-legend > span::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.mem-used::before { background: var(--mem-used-bg); }
+.mem-reserved::before { background: var(--mem-reserved-bg); }
+.mem-remaining::before { border: 1px solid currentColor; }
+.mem-tip {
+  --half: min(42px, 50%);
+  position: absolute;
+  top: calc(50% + var(--thumb-h) / 2 + 5px);
+  left: clamp(var(--half), calc(100% * var(--mem-position)), 100% - var(--half));
+  width: calc(2 * var(--half));
+  transform: translateX(-50%);
+  z-index: 2;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 21px;
+  color: var(--text-primary);
+  background: var(--surface-flat);
+  border: 1px solid color-mix(in srgb, var(--thumb-ink) 58%, var(--divider));
+  border-radius: min(var(--thumb-r), 8px);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+.mem-control[data-dragging='true'] .mem-tip { opacity: 1; }
+.mem-control[data-dragging='true'] .mem-legend { opacity: 0; }
+.mem-control[data-dragging='false'] .mem-legend { transition: opacity 100ms ease-out 80ms; }
 
 /* --- Reduced motion --- */
 @media (prefers-reduced-motion: reduce) {
@@ -1270,8 +1382,18 @@ input[type='range'].hc-range:focus-visible {
   filter: invert(1) brightness(1.6);
   pointer-events: none;
 }
+.plugin-consent {
+  color: var(--text-primary);
+  background: var(--surface-flat, #fff);
+  border: 1px solid var(--glass-border);
+}
+[data-theme='dark'] .plugin-consent { background: var(--surface-flat, #1d1d26); }
+.plugin-consent::backdrop { background: rgb(0 0 0 / 45%); }
+
 .win10-icons {
   position: absolute;
+  max-width: calc(100% - 36px);
+  overflow-x: auto;
   top: 18px;
   left: 18px;
   bottom: 62px;
@@ -1523,9 +1645,10 @@ input[type='range'].hc-range:focus-visible {
   /* 鼠标光源：控件边缘跟随指针反光（参数由 liquid-glass-light.ts 读取范围） */
   --lg-light-rgb: 255 255 255;
   --lg-light-soft-rgb: 190 220 255;
-  --lg-light-alpha: 0.94;
-  --lg-light-soft-alpha: 0.34;
-  --lg-light-radius: 150px;
+  --lg-light-alpha: 0.78;
+  --lg-light-soft-alpha: 0.16;
+  --lg-light-radius: 32px;
+  --lg-light-soft-radius: 115px;
   --lg-light-range: 170px;
   --surface-shade: none;
   --surface-shade-inset: none;
@@ -1549,8 +1672,8 @@ input[type='range'].hc-range:focus-visible {
   --lg-rim-top: rgb(255 255 255 / 38%);
   --lg-rim-bottom: rgb(255 255 255 / 12%);
   --lg-control-fill: rgb(255 255 255 / 12%);
-  --lg-light-alpha: 0.88;
-  --lg-light-soft-alpha: 0.24;
+  --lg-light-alpha: 0.63;
+  --lg-light-soft-alpha: 0.12;
   --fill-secondary: rgb(255 255 255 / 8%);
   --fill-secondary-hover: rgb(255 255 255 / 16%);
   --divider: rgb(255 255 255 / 20%);
@@ -3792,9 +3915,10 @@ input[type='range'].hc-range:focus-visible {
   /* 模糊玻璃：反光更柔和、范围更宽，峰值低于液态玻璃 */
   --lg-light-rgb: 255 255 255;
   --lg-light-soft-rgb: 170 210 255;
-  --lg-light-alpha: 0.58;
-  --lg-light-soft-alpha: 0.22;
-  --lg-light-radius: 190px;
+  --lg-light-alpha: 0.46;
+  --lg-light-soft-alpha: 0.12;
+  --lg-light-radius: 52px;
+  --lg-light-soft-radius: 160px;
   --lg-light-range: 210px;
 }
 :root[data-frosted='on'][data-theme='dark'] {
@@ -3806,8 +3930,8 @@ input[type='range'].hc-range:focus-visible {
   --text-tertiary: #c4cfe2;
   --lg-light-rgb: 225 240 255;
   --lg-light-soft-rgb: 150 195 255;
-  --lg-light-alpha: 0.5;
-  --lg-light-soft-alpha: 0.18;
+  --lg-light-alpha: 0.36;
+  --lg-light-soft-alpha: 0.09;
 }
 @media (prefers-reduced-transparency: no-preference) {
   :root[data-frosted='on'] :is(.glass, .glass-strong, .glass-soft) { backdrop-filter: var(--surface-blur); }
@@ -3912,9 +4036,8 @@ input[type='range'].hc-range:focus-visible {
 /* ====================================================================
    液态玻璃 / 模糊玻璃：控件边缘跟随鼠标光源
    --------------------------------------------------------------------
-   指针管理器把窗口坐标换算成每个控件最近的边缘热点，并写入控件上的
-   --lg-light-x / --lg-light-y / --lg-light-strength；CSS 只用 1px 遮罩环
-   或输入框径向背景绘制高光。整个链路不改动 backdrop-filter / filter。
+   同一个窗口光源投到每个控件的局部坐标。两层径向渐变穿过 1px 圆角镜边，
+   各处的亮度只由材质、光源强度和实际距离决定，不在最近边缘之间切换。
    ==================================================================== */
 @property --lg-light-x {
   syntax: '<length>';
@@ -3932,47 +4055,72 @@ input[type='range'].hc-range:focus-visible {
   initial-value: 0;
 }
 
+/* 光晕仅提供微弱的环境色。位置及淡出由镜边的同一帧驱动。 */
+.cursor-glow.lg-cursor-glow {
+  --lg-light-strength: 0;
+  --lg-ambient: color-mix(in srgb, var(--fill-primary) 52%, rgb(var(--lg-light-soft-rgb)));
+  background: radial-gradient(circle,
+    color-mix(in srgb, var(--lg-ambient) 20%, transparent),
+    color-mix(in srgb, var(--lg-ambient) 7%, transparent) 42%, transparent 70%);
+  opacity: calc(0.30 * var(--lg-light-strength));
+  transform: translate3d(calc(var(--lg-light-x) - 50%), calc(var(--lg-light-y) - 50%), 0);
+}
+
+/* 每个控件重置继承值；伪元素从本控件继承，内层按钮不沿用外层卡片的亮度。 */
 :root:is([data-skin='mac'], [data-frosted='on']):not([data-mode='minimal'])
-  :is(.btn, .chip, .mica, .mica-well, .input:not(.select-seamless), .mp-input, .mp-hotkey,
-    button[role='switch'], button[role='checkbox'], .glass, .glass-strong, .glass-soft) {
+  :where(.btn, .chip, .mica, .mica-well, .input:not(.select-seamless), .mp-input, .mp-hotkey,
+    button[role='switch'], button[role='checkbox'], .glass, .glass-strong, .glass-soft, .mem-bar, .hc-range) {
   --lg-light-x: 0px;
   --lg-light-y: 0px;
   --lg-light-strength: 0;
+  --lg-light-gain: 1;
+  --lg-light-depth: 1;
+  --lg-light-brightness: calc(var(--lg-light-strength) * var(--lg-light-gain) * var(--lg-light-depth));
+  /* 镜边直接调节伪元素透明度；原生输入框只调整渐变颜色的透明度。 */
+  --lg-light-scale: 1;
+  --lg-peak: calc(var(--lg-light-scale) * var(--lg-light-alpha));
+  --lg-soft: calc(var(--lg-light-scale) * var(--lg-light-soft-alpha));
+  --lg-light-center: var(--lg-light-x) var(--lg-light-y);
+  --lg-reflection:
+    radial-gradient(circle var(--lg-light-radius) at var(--lg-light-center),
+      rgb(var(--lg-light-rgb) / var(--lg-peak)),
+      rgb(var(--lg-light-rgb) / calc(var(--lg-peak) * 0.72)) 32%,
+      rgb(var(--lg-light-rgb) / calc(var(--lg-peak) * 0.39)) 78%,
+      rgb(var(--lg-light-rgb) / calc(var(--lg-peak) * 0.135)) 150%,
+      transparent 250%),
+    radial-gradient(circle var(--lg-light-soft-radius) at var(--lg-light-center),
+      rgb(var(--lg-light-soft-rgb) / var(--lg-soft)),
+      rgb(var(--lg-light-soft-rgb) / calc(var(--lg-soft) * 0.72)) 45%,
+      rgb(var(--lg-light-soft-rgb) / calc(var(--lg-soft) * 0.46)) 78%,
+      rgb(var(--lg-light-soft-rgb) / calc(var(--lg-soft) * 0.22)) 100%,
+      transparent var(--lg-light-range));
+}
+
+:root:is([data-skin='mac'], [data-frosted='on']):not([data-mode='minimal']) {
+  & :is(.chip, .mica, .mica-well) { --lg-light-gain: 0.85; }
+  & :is(button[role='switch'], button[role='checkbox']) {
+    --lg-light-gain: 0.75;
+    --lg-light-radius: 16px;
+  }
+  & :is(.input:not(.select-seamless), .mp-input) { --lg-light-gain: 0.65; }
+  & :is(.glass, .glass-soft) { --lg-light-gain: 0.55; }
+  & .glass-strong { --lg-light-gain: 0.70; }
+  & :is(.app-sidebar, .app-topnav) .glass-strong { --lg-light-gain: 0.50; }
+  & :is(.glass, .glass-strong, .glass-soft) :is(.glass, .glass-strong, .glass-soft),
+  & .mica-well .mica { --lg-light-depth: 0.65; }
 }
 
 /* 伪元素环需要定位上下文；Tailwind 的 absolute / fixed / sticky 控件保持原定位。 */
 :root:is([data-skin='mac'], [data-frosted='on']):not([data-mode='minimal'])
   :is(.btn, .chip, .mica, .mica-well, .input:not(.select-seamless), .mp-input, .mp-hotkey,
-    button[role='switch'], button[role='checkbox']):not(input):not(textarea):not(select)
-  :not([class~='absolute']):not([class~='fixed']):not([class~='sticky']) {
+    button[role='switch'], button[role='checkbox']):not(input, textarea, select, [class~='absolute'], [class~='fixed'], [class~='sticky']) {
   position: relative;
 }
 
+/* 大容器保留原有的静态 ::before 高光，动态镜边使用 ::after。 */
 :root:is([data-skin='mac'], [data-frosted='on']):not([data-mode='minimal'])
   :is(.btn, .chip, .mica, .mica-well, .input:not(.select-seamless), .mp-input, .mp-hotkey,
-    button[role='switch'], button[role='checkbox']):not(input):not(textarea):not(select)::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  padding: 1px;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 2;
-  opacity: var(--lg-light-strength, 0);
-  background: radial-gradient(
-    circle var(--lg-light-radius, 150px) at var(--lg-light-x, 0px) var(--lg-light-y, 0px),
-    rgb(var(--lg-light-rgb) / var(--lg-light-alpha)) 0%,
-    rgb(var(--lg-light-soft-rgb) / var(--lg-light-soft-alpha)) 32%,
-    transparent 72%
-  );
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-}
-
-/* 大块玻璃容器（侧栏 / 卡片 / 弹窗等）用 ::after 叠加动态镜边，
-   不覆盖 .glass 既有的静态 ::before 镜边与内容。 */
+    button[role='switch'], button[role='checkbox']):not(input, textarea, select, .glass, .glass-strong, .glass-soft)::before,
 :root:is([data-skin='mac'], [data-frosted='on']):not([data-mode='minimal'])
   :is(.glass, .glass-strong, .glass-soft)::after {
   content: '';
@@ -3982,30 +4130,38 @@ input[type='range'].hc-range:focus-visible {
   border-radius: inherit;
   pointer-events: none;
   z-index: 2;
-  opacity: var(--lg-light-strength, 0);
-  background: radial-gradient(
-    circle var(--lg-light-radius, 150px) at var(--lg-light-x, 0px) var(--lg-light-y, 0px),
-    rgb(var(--lg-light-rgb) / var(--lg-light-alpha)) 0%,
-    rgb(var(--lg-light-soft-rgb) / var(--lg-light-soft-alpha)) 32%,
-    transparent 72%
-  );
+  opacity: var(--lg-light-brightness);
+  background-image: var(--lg-reflection);
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
 }
 
-/* 原生 input / textarea 不支持伪元素：用边缘热点作为 background-image 的高光。 */
+/* 原生输入框没有伪元素。前两层只画圆角边框，末层 none 保留整个底色与原生焦点环。 */
 :root:is([data-skin='mac'], [data-frosted='on']):not([data-mode='minimal'])
   :is(input.input:not(.select-seamless), textarea.input:not(.select-seamless), input.mp-input, textarea.mp-input) {
-  background-image: radial-gradient(
-    circle var(--lg-light-radius, 150px) at var(--lg-light-x, 0px) var(--lg-light-y, 0px),
-    rgb(var(--lg-light-rgb) / calc(var(--lg-light-strength, 0) * var(--lg-light-alpha))) 0%,
-    rgb(var(--lg-light-soft-rgb) / calc(var(--lg-light-strength, 0) * var(--lg-light-soft-alpha))) 32%,
-    transparent 72%
-  );
+  --lg-light-scale: var(--lg-light-brightness);
+  background-image: var(--lg-reflection), none;
+  background-clip: border-area, border-area, border-box;
   background-origin: border-box;
   background-repeat: no-repeat;
+}
+
+/* 旧 WebView 缺少 border-area：把同一光源裁成四条 1px 背景，文字区始终透明。 */
+@supports not (background-clip: border-area) {
+  :root:is([data-skin='mac'], [data-frosted='on']):not([data-mode='minimal'])
+    :is(input.input:not(.select-seamless), textarea.input:not(.select-seamless), input.mp-input, textarea.mp-input) {
+    --lg-strip: rgb(var(--lg-light-rgb) / var(--lg-peak)),
+      rgb(var(--lg-light-soft-rgb) / var(--lg-soft)) var(--lg-light-radius), transparent var(--lg-light-range);
+    background-image:
+      radial-gradient(circle at var(--lg-light-center), var(--lg-strip)),
+      radial-gradient(circle at var(--lg-light-center), var(--lg-strip)),
+      radial-gradient(circle at var(--lg-light-x) calc(var(--lg-light-y) - var(--lg-field-height, 0px) + 1px), var(--lg-strip)),
+      radial-gradient(circle at calc(var(--lg-light-x) - var(--lg-field-width, 0px) + 1px) var(--lg-light-y), var(--lg-strip));
+    background-size: 100% 1px, 1px 100%;
+    background-position: top, left, bottom, right;
+  }
 }
 
 :root:is([data-skin='mac'], [data-frosted='on']):not([data-mode='minimal'])
@@ -4019,6 +4175,8 @@ input[type='range'].hc-range:focus-visible {
 }
 
 /* 无障碍与浏览器能力降级：只保留静态边框 / 焦点环。 */
+:root[data-reduced-motion='true'] .lg-cursor-glow,
+:root[data-mode='minimal'] .lg-cursor-glow { display: none; }
 :root[data-reduced-motion='true']:is([data-skin='mac'], [data-frosted='on'])
   :is(.btn, .chip, .mica, .mica-well, .input:not(.select-seamless), .mp-input, .mp-hotkey,
     button[role='switch'], button[role='checkbox']):not(input):not(textarea):not(select)::before,
@@ -4032,6 +4190,7 @@ input[type='range'].hc-range:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .lg-cursor-glow { display: none; }
   :root:is([data-skin='mac'], [data-frosted='on'])
     :is(.btn, .chip, .mica, .mica-well, .input:not(.select-seamless), .mp-input, .mp-hotkey,
       button[role='switch'], button[role='checkbox']):not(input):not(textarea):not(select)::before,
@@ -4046,6 +4205,7 @@ input[type='range'].hc-range:focus-visible {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .lg-cursor-glow { display: none; }
   :root:is([data-skin='mac'], [data-frosted='on'])
     :is(.btn, .chip, .mica, .mica-well, .input:not(.select-seamless), .mp-input, .mp-hotkey,
       button[role='switch'], button[role='checkbox']):not(input):not(textarea):not(select)::before,
@@ -7113,36 +7273,50 @@ input[type='range'].hc-range:focus-visible {
    ==================================================================== */
 
 /* ---- glass（默认毛玻璃）基础皮肤已在上方定义；这里补 frosted 模糊玻璃 ---- */
+/* 复用窗口光源。固定轨道的局部坐标减去当前手柄中心，内层不透明底片只露出两像素镜边。 */
+:root:is([data-skin='mac'], [data-frosted='on']):not([data-mode='minimal']) :is(.mem-bar, .hc-range) {
+  --lg-light-scale: var(--lg-light-brightness);
+  --lg-light-radius: 13px;
+  --lg-light-soft-radius: 34px;
+  --lg-light-center: calc(50% + var(--lg-light-x) - var(--thumb-center))
+    calc(50% + var(--lg-light-y) - var(--lg-field-height, 0px) / 2);
+  --thumb-glint: var(--lg-reflection);
+  --thumb-border: 2px solid transparent;
+  --thumb-bg: var(--thumb-face) padding-box, var(--thumb-glint), var(--thumb-rim) border-box;
+}
+.mem-bar { --thumb-center: calc(var(--lg-field-width, 0px) * var(--mem-position)); }
+input[type='range'].hc-range {
+  --thumb-padding: calc(var(--hc-range-inset) + var(--thumb-w) / 2);
+  --thumb-center: calc(var(--thumb-padding) + (var(--lg-field-width, 0px) - 2 * var(--thumb-padding)) * var(--hc-range-ratio, 0));
+}
+:root[data-reduced-motion='true'] :is(.mem-bar, .hc-range),
+:is(.mem-bar, .hc-range):is(:disabled, [aria-disabled='true']) { --thumb-glint: none !important; }
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :is(.mem-bar, .hc-range) { --thumb-glint: none !important; }
+}
+@supports not (backdrop-filter: blur(1px)) {
+  :is(.mem-bar, .hc-range) { --thumb-glint: none !important; }
+}
+[data-skin='glass'][data-frosted='on'] :is(.mem-bar, .hc-range) {
+  --thumb-face: linear-gradient(#fff, #e8eef6);
+  --thumb-rim: var(--fill-primary);
+  --thumb-relief: 0 2px 6px #0f172a38, inset 0 1px 1px #ffffffdb;
+}
 [data-skin='glass'][data-frosted='on'] input[type='range'].hc-range {
-  --hc-range-track-h: 7px;
+  --hc-range-track-h: 8px;
+  --hc-range-inset: 1px;
   --hc-range-track-border: 1px solid color-mix(in srgb, var(--glass-highlight, #ffffff) 55%, transparent);
   --hc-range-track-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.18),
     0 1px 0 rgba(255, 255, 255, 0.45);
-  --hc-range-thumb-w: 18px;
-  --hc-range-thumb-h: 18px;
-  --hc-range-thumb-bg: linear-gradient(180deg, #ffffff 0%, rgba(255, 255, 255, 0.82) 100%);
-  --hc-range-thumb-border: 2px solid var(--fill-primary);
-  --hc-range-thumb-shadow: 0 2px 8px rgba(15, 23, 42, 0.22),
-    inset 0 1px 1px rgba(255, 255, 255, 0.9);
 }
-[data-skin='glass'][data-frosted='on'] input[type='range'].hc-range:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--fill-primary) 38%, transparent);
+[data-skin='glass'][data-frosted='on'] :is(.hc-range, .mem-bar):focus-visible {
+  outline: 2px solid var(--fill-primary);
   outline-offset: 3px;
 }
 [data-skin='glass'][data-frosted='on'] .mem-bar {
-  --mem-track-h: 12px;
+  --mem-track-h: 10px;
   --mem-track-border: 1px solid color-mix(in srgb, var(--glass-highlight, #ffffff) 55%, transparent);
   --mem-track-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.18), 0 1px 0 rgba(255, 255, 255, 0.45);
-  --mem-thumb-w: 18px;
-  --mem-thumb-h: 18px;
-  --mem-thumb-bg: linear-gradient(180deg, #ffffff 0%, rgba(255, 255, 255, 0.82) 100%);
-  --mem-thumb-border: 2px solid var(--fill-primary);
-  --mem-thumb-shadow: 0 2px 8px rgba(15, 23, 42, 0.22),
-    inset 0 1px 1px rgba(255, 255, 255, 0.9);
-}
-[data-skin='glass'][data-frosted='on'] .mem-bar:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--fill-primary) 38%, transparent);
-  outline-offset: 3px;
 }
 
 /* ---- mica（3D 云母）：细轨道 + 白色珠体，强调色描边 ---- */
@@ -7154,17 +7328,13 @@ input[type='range'].hc-range:focus-visible {
     var(--fill-secondary-hover) var(--hc-range-fill) 100%
   );
   --hc-range-track-shadow: none;
-  --hc-range-thumb-w: 18px;
-  --hc-range-thumb-h: 18px;
-  --hc-range-thumb-bg: linear-gradient(180deg, #ffffff 0%, #eef2f8 100%);
-  --hc-range-thumb-border: 2px solid var(--fill-primary);
-  --hc-range-thumb-shadow: 0 2px 5px rgba(15, 23, 42, 0.25),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
-[data-skin='mica'][data-theme='dark'] input[type='range'].hc-range {
-  --hc-range-thumb-bg: linear-gradient(180deg, #f8fafc 0%, #dfe7f2 100%);
-  --hc-range-thumb-shadow: 0 2px 6px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+[data-skin='mica'] :is(.mem-bar, .hc-range) {
+  --thumb-bg: radial-gradient(circle at 40% 24%, #fff 16%, #f1f5fa 58%, #bccada);
+  --thumb-relief: 0 2px 4px #0f172a47, inset 0 1px 0 white;
+}
+[data-skin='mica'][data-theme='dark'] :is(.mem-bar, .hc-range) {
+  --thumb-relief: 0 2px 6px #0008, inset 0 1px 0 white;
 }
 [data-skin='mica'] input[type='range'].hc-range:focus-visible,
 [data-skin='mica'] .mem-bar:focus-visible {
@@ -7175,36 +7345,20 @@ input[type='range'].hc-range:focus-visible {
   --mem-track-h: 8px;
   --mem-track-bg: var(--fill-secondary-hover);
   --mem-track-shadow: none;
-  --mem-thumb-w: 18px;
-  --mem-thumb-h: 18px;
-  --mem-thumb-bg: linear-gradient(180deg, #ffffff 0%, #eef2f8 100%);
-  --mem-thumb-border: 2px solid var(--fill-primary);
-  --mem-thumb-shadow: 0 2px 5px rgba(15, 23, 42, 0.25),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-[data-skin='mica'][data-theme='dark'] .mem-bar {
-  --mem-thumb-bg: linear-gradient(180deg, #f8fafc 0%, #dfe7f2 100%);
-  --mem-thumb-shadow: 0 2px 6px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 
 /* ---- mac（iOS 液态玻璃）：透明玻璃槽 + 纯白玻璃珠 ---- */
 [data-skin='mac'] input[type='range'].hc-range {
   --hc-range-track-h: 8px;
+  --hc-range-inset: 1px;
   --hc-range-track-bg: linear-gradient(
     90deg,
     color-mix(in srgb, var(--fill-primary) 88%, #ffffff) 0 var(--hc-range-fill),
-    rgba(255, 255, 255, 0.24) var(--hc-range-fill) 100%
+    var(--fill-secondary-hover) var(--hc-range-fill) 100%
   );
   --hc-range-track-border: 1px solid rgba(255, 255, 255, 0.38);
   --hc-range-track-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.16),
     inset 0 -1px 0 rgba(255, 255, 255, 0.35);
-  --hc-range-thumb-w: 20px;
-  --hc-range-thumb-h: 20px;
-  --hc-range-thumb-bg: #ffffff;
-  --hc-range-thumb-border: 1px solid rgba(255, 255, 255, 0.85);
-  --hc-range-thumb-shadow: 0 4px 15px rgba(0, 0, 0, 0.1),
-    0 1px 3px rgba(0, 0, 0, 0.14), inset 0 1px 1px rgba(255, 255, 255, 0.45);
 }
 [data-skin='mac'][data-theme='dark'] input[type='range'].hc-range {
   --hc-range-track-bg: linear-gradient(
@@ -7215,14 +7369,16 @@ input[type='range'].hc-range:focus-visible {
   --hc-range-track-border: 1px solid rgba(255, 255, 255, 0.16);
   --hc-range-track-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.512),
     inset 0 -1px 0 rgba(255, 255, 255, 0.12);
-  --hc-range-thumb-bg: rgba(255, 255, 255, 0.88);
-  --hc-range-thumb-border: 1px solid rgba(255, 255, 255, 0.55);
-  --hc-range-thumb-shadow: 0 4px 15px rgba(0, 0, 0, 0.45),
-    0 1px 3px rgba(0, 0, 0, 0.5), inset 0 1px 1px rgba(255, 255, 255, 0.3);
 }
-[data-skin='mac'] input[type='range'].hc-range::-webkit-slider-thumb:active {
-  box-shadow: 0 5px 18px rgba(0, 0, 0, 0.18),
-    0 2px 5px rgba(0, 0, 0, 0.18), inset 0 1px 2px rgba(255, 255, 255, 0.6);
+[data-skin='mac'] :is(.mem-bar, .hc-range) {
+  --thumb-w: 20px;
+  --thumb-h: 20px;
+  --thumb-face: linear-gradient(#fff 25%, #f5faff 74%, #dfeaff);
+  --thumb-rim: linear-gradient(150deg, #fff, color-mix(in srgb, var(--fill-primary) 56%, white) 62%, #fff);
+  --thumb-relief: 0 1px 3px #09193940, 0 3px 8px #09193926, inset 0 1px 1px white;
+}
+[data-skin='mac'][data-theme='dark'] :is(.mem-bar, .hc-range) {
+  --thumb-relief: 0 1px 3px #0008, 0 3px 8px #0005, inset 0 1px 1px white;
 }
 [data-skin='mac'] input[type='range'].hc-range:focus-visible,
 [data-skin='mac'] .mem-bar:focus-visible {
@@ -7231,29 +7387,16 @@ input[type='range'].hc-range:focus-visible {
   border-radius: 999px;
 }
 [data-skin='mac'] .mem-bar {
-  --mem-track-h: 12px;
-  --mem-track-bg: rgba(255, 255, 255, 0.22);
+  --mem-track-h: 10px;
   --mem-track-border: 1px solid rgba(255, 255, 255, 0.38);
   --mem-track-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.16),
     inset 0 -1px 0 rgba(255, 255, 255, 0.35);
-  --mem-used-bg: var(--fill-primary);
-  --mem-reserved-bg: color-mix(in srgb, var(--fill-primary) 44%, transparent);
-  --mem-thumb-w: 20px;
-  --mem-thumb-h: 20px;
-  --mem-thumb-bg: #ffffff;
-  --mem-thumb-border: 1px solid rgba(255, 255, 255, 0.85);
-  --mem-thumb-shadow: 0 4px 15px rgba(0, 0, 0, 0.1),
-    0 1px 3px rgba(0, 0, 0, 0.14), inset 0 1px 1px rgba(255, 255, 255, 0.45);
 }
 [data-skin='mac'][data-theme='dark'] .mem-bar {
   --mem-track-bg: rgba(255, 255, 255, 0.12);
   --mem-track-border: 1px solid rgba(255, 255, 255, 0.16);
   --mem-track-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.512),
     inset 0 -1px 0 rgba(255, 255, 255, 0.12);
-  --mem-thumb-bg: rgba(255, 255, 255, 0.88);
-  --mem-thumb-border: 1px solid rgba(255, 255, 255, 0.55);
-  --mem-thumb-shadow: 0 4px 15px rgba(0, 0, 0, 0.45),
-    0 1px 3px rgba(0, 0, 0, 0.5), inset 0 1px 1px rgba(255, 255, 255, 0.3);
 }
 
 /* ---- material（M3）：粗圆轨道 + 主题色圆形手柄（含 expressive 大号） ---- */
@@ -7266,17 +7409,28 @@ input[type='range'].hc-range:focus-visible {
     var(--m3-surface-container-highest) var(--hc-range-fill) 100%
   );
   --hc-range-track-shadow: none;
-  --hc-range-thumb-w: 20px;
-  --hc-range-thumb-h: 20px;
-  --hc-range-thumb-bg: var(--m3-primary);
-  --hc-range-thumb-border: 3px solid var(--m3-surface);
-  --hc-range-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+[data-skin='material'] :is(.mem-bar, .hc-range) {
+  --thumb-w: 20px;
+  --thumb-h: 20px;
+  --thumb-bg: var(--m3-primary);
+  --thumb-border: 2px solid var(--m3-surface);
+  --thumb-ink: var(--m3-primary);
+  --thumb-relief: 0 1px 2px #0003;
+}
+[data-skin='material'] :is(.hc-range:enabled:active, .mem-bar[data-pressed='true']) {
+  --thumb-halo: 8px;
+}
+[data-skin='material'] .mem-control {
+  --mem-reserved-bg: var(--m3-primary);
 }
 [data-skin='material'][data-material='expressive'] input[type='range'].hc-range {
   --hc-range-track-h: 10px;
-  --hc-range-thumb-w: 24px;
-  --hc-range-thumb-h: 24px;
-  --hc-range-thumb-border: 4px solid var(--m3-surface);
+}
+[data-skin='material'][data-material='expressive'] :is(.mem-bar, .hc-range) {
+  --thumb-w: 24px;
+  --thumb-h: 24px;
+  --thumb-border: 3px solid var(--m3-surface);
 }
 [data-skin='material'] input[type='range'].hc-range:focus-visible,
 [data-skin='material'] .mem-bar:focus-visible {
@@ -7284,27 +7438,14 @@ input[type='range'].hc-range:focus-visible {
   outline-offset: 3px;
   border-radius: var(--m3-shape-sm);
 }
-[data-skin='material'] input[type='range'].hc-range:active::-webkit-slider-thumb {
-  box-shadow: 0 0 0 8px color-mix(in srgb, var(--m3-primary) 14%, transparent);
-}
 [data-skin='material'] .mem-bar {
-  --mem-track-h: 12px;
+  --mem-track-h: 10px;
   --mem-track-r: var(--m3-shape-full);
   --mem-track-bg: var(--m3-surface-container-highest);
   --mem-track-shadow: none;
-  --mem-used-bg: var(--m3-primary);
-  --mem-reserved-bg: color-mix(in srgb, var(--m3-primary) 42%, transparent);
-  --mem-thumb-w: 20px;
-  --mem-thumb-h: 20px;
-  --mem-thumb-bg: var(--m3-primary);
-  --mem-thumb-border: 3px solid var(--m3-surface);
-  --mem-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
 }
 [data-skin='material'][data-material='expressive'] .mem-bar {
-  --mem-track-h: 14px;
-  --mem-thumb-w: 24px;
-  --mem-thumb-h: 24px;
-  --mem-thumb-border: 4px solid var(--m3-surface);
+  --mem-track-h: 12px;
 }
 
 /* ---- github（Primer）：6px 细槽 + 主题蓝手柄 ---- */
@@ -7318,14 +7459,16 @@ input[type='range'].hc-range:focus-visible {
   );
   --hc-range-track-border: 0;
   --hc-range-track-shadow: none;
-  --hc-range-thumb-w: 16px;
-  --hc-range-thumb-h: 16px;
-  --hc-range-thumb-bg: var(--gh-accent-emphasis);
-  --hc-range-thumb-border: 2px solid var(--gh-canvas-default);
-  --hc-range-thumb-shadow: 0 1px 3px rgba(27, 31, 36, 0.2);
 }
-[data-skin='github'] input[type='range'].hc-range:hover::-webkit-slider-thumb {
-  background: var(--gh-accent-emphasis-hover);
+[data-skin='github'] :is(.mem-bar, .hc-range) {
+  --thumb-w: 16px;
+  --thumb-h: 16px;
+  --thumb-bg: var(--gh-accent-emphasis);
+  --thumb-border: 2px solid var(--gh-canvas-default);
+  --thumb-relief: 0 0 0 1px var(--gh-border-default), 0 1px 2px #1b1f2433;
+}
+[data-skin='github'] :is(.hc-range:enabled, .mem-bar[aria-disabled='false']):hover {
+  --thumb-bg: var(--gh-accent-emphasis-hover);
 }
 [data-skin='github'] input[type='range'].hc-range:focus-visible,
 [data-skin='github'] .mem-bar:focus-visible {
@@ -7338,13 +7481,6 @@ input[type='range'].hc-range:focus-visible {
   --mem-track-r: var(--gh-radius-full);
   --mem-track-bg: var(--gh-border-default);
   --mem-track-shadow: none;
-  --mem-used-bg: var(--gh-accent-emphasis);
-  --mem-reserved-bg: color-mix(in srgb, var(--gh-accent-emphasis) 34%, transparent);
-  --mem-thumb-w: 16px;
-  --mem-thumb-h: 16px;
-  --mem-thumb-bg: var(--gh-accent-emphasis);
-  --mem-thumb-border: 2px solid var(--gh-canvas-default);
-  --mem-thumb-shadow: 0 1px 3px rgba(27, 31, 36, 0.2);
 }
 
 /* ---- winui3（Fluent / Win11）：4px 轨道 + 带画布描边的强调色圆钮 ---- */
@@ -7356,16 +7492,19 @@ input[type='range'].hc-range:focus-visible {
     var(--wu3-border-strong) var(--hc-range-fill) 100%
   );
   --hc-range-track-shadow: none;
-  --hc-range-thumb-w: 20px;
-  --hc-range-thumb-h: 20px;
-  --hc-range-thumb-bg: var(--wu3-accent);
-  --hc-range-thumb-border: 2px solid var(--wu3-canvas);
-  --hc-range-thumb-shadow: 0 0 0 1px color-mix(in srgb, var(--wu3-accent) 50%, transparent),
-    0 1px 2px rgba(0, 0, 0, 0.16);
 }
-[data-skin='winui3'] input[type='range'].hc-range:active::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wu3-accent) 22%, transparent),
-    0 1px 2px rgba(0, 0, 0, 0.16);
+[data-skin='winui3'] :is(.mem-bar, .hc-range) {
+  --thumb-w: 20px;
+  --thumb-h: 20px;
+  --thumb-bg: var(--wu3-accent);
+  --thumb-border: 1px solid var(--wu3-border-strong);
+  --thumb-relief: inset 0 0 0 var(--wu3-ring, 4px) var(--wu3-canvas), 0 1px 3px #0003;
+}
+[data-skin='winui3'] :is(.hc-range:enabled, .mem-bar[aria-disabled='false']):hover {
+  --wu3-ring: 3px;
+}
+[data-skin='winui3'] :is(.hc-range:enabled:active, .mem-bar[data-pressed='true']) {
+  --wu3-ring: 5px;
 }
 [data-skin='winui3'] input[type='range'].hc-range:focus-visible,
 [data-skin='winui3'] .mem-bar:focus-visible {
@@ -7374,18 +7513,10 @@ input[type='range'].hc-range:focus-visible {
   border-radius: 2px;
 }
 [data-skin='winui3'] .mem-bar {
-  --mem-track-h: 4px;
+  --mem-track-h: 6px;
   --mem-track-r: 999px;
   --mem-track-bg: var(--wu3-border-strong);
   --mem-track-shadow: none;
-  --mem-used-bg: var(--wu3-accent);
-  --mem-reserved-bg: color-mix(in srgb, var(--wu3-accent) 42%, transparent);
-  --mem-thumb-w: 20px;
-  --mem-thumb-h: 20px;
-  --mem-thumb-bg: var(--wu3-accent);
-  --mem-thumb-border: 2px solid var(--wu3-canvas);
-  --mem-thumb-shadow: 0 0 0 1px color-mix(in srgb, var(--wu3-accent) 50%, transparent),
-    0 1px 2px rgba(0, 0, 0, 0.16);
 }
 
 /* ---- winui2（UWP / Win10 Fluent）：直角轨道 + 圆环手柄 ---- */
@@ -7398,19 +7529,17 @@ input[type='range'].hc-range:focus-visible {
     var(--wu2-layer-soft) var(--hc-range-fill) 100%
   );
   --hc-range-track-border: 1px solid var(--wu2-border-strong);
+  --hc-range-inset: 1px;
   --hc-range-track-shadow: none;
-  --hc-range-thumb-w: 18px;
-  --hc-range-thumb-h: 18px;
-  --hc-range-thumb-bg: var(--wu2-layer);
-  --hc-range-thumb-border: 2px solid var(--wu2-accent);
-  --hc-range-thumb-shadow: 0 0 0 1px var(--wu2-border-strong);
 }
-[data-skin='winui2'] input[type='range'].hc-range:hover::-webkit-slider-thumb {
-  background: var(--wu2-accent-soft);
+[data-skin='winui2'] :is(.mem-bar, .hc-range) {
+  --thumb-bg: var(--wu2-canvas);
+  --thumb-border: 3px solid var(--wu2-accent);
+  --thumb-relief: 0 0 0 1px var(--wu2-border-strong);
 }
-[data-skin='winui2'] input[type='range'].hc-range:active::-webkit-slider-thumb {
-  background: var(--wu2-accent);
-  border-color: var(--wu2-layer-strong);
+[data-skin='winui2'] :is(.hc-range:enabled:active, .mem-bar[data-pressed='true']) {
+  --thumb-bg: var(--wu2-accent);
+  --thumb-border: 3px solid var(--wu2-canvas);
 }
 [data-skin='winui2'] input[type='range'].hc-range:focus-visible,
 [data-skin='winui2'] .mem-bar:focus-visible {
@@ -7419,18 +7548,11 @@ input[type='range'].hc-range:focus-visible {
   border-radius: 0;
 }
 [data-skin='winui2'] .mem-bar {
-  --mem-track-h: 6px;
+  --mem-track-h: 8px;
   --mem-track-r: 0;
   --mem-track-bg: var(--wu2-layer-soft);
   --mem-track-border: 1px solid var(--wu2-border-strong);
   --mem-track-shadow: none;
-  --mem-used-bg: var(--wu2-accent);
-  --mem-reserved-bg: color-mix(in srgb, var(--wu2-accent) 42%, transparent);
-  --mem-thumb-w: 18px;
-  --mem-thumb-h: 18px;
-  --mem-thumb-bg: var(--wu2-layer);
-  --mem-thumb-border: 2px solid var(--wu2-accent);
-  --mem-thumb-shadow: 0 0 0 1px var(--wu2-border-strong);
 }
 
 /* ---- minecraft：Java 版滑杆（黑边凹槽轨道 + 草方块绿进度 + 经典灰色按钮手柄） ---- */
@@ -7438,6 +7560,7 @@ input[type='range'].hc-range:focus-visible {
   --hc-range-track-h: 14px;
   --hc-range-track-r: 0;
   --hc-range-track-border: 2px solid var(--mc-border-black);
+  --hc-range-inset: 2px;
   --hc-range-track-bg: repeating-linear-gradient(
       90deg,
       rgba(0, 0, 0, 0.14) 0 2px,
@@ -7449,26 +7572,24 @@ input[type='range'].hc-range:focus-visible {
       var(--mc-slot) var(--hc-range-fill) 100%
     );
   --hc-range-track-shadow: inset 2px 2px 0 var(--mc-slot-dark), inset -2px -2px 0 var(--mc-slot-light);
-  --hc-range-thumb-w: 14px;
-  --hc-range-thumb-h: 24px;
-  --hc-range-thumb-r: 0;
-  --hc-range-thumb-bg: var(--mc-button-bg);
-  --hc-range-thumb-border: 2px solid var(--mc-border-black);
-  --hc-range-thumb-shadow: inset 2px 2px 0 var(--mc-bevel-light), inset -2px -2px 0 var(--mc-bevel-dark);
-  --hc-range-thumb-transform: none;
 }
-[data-skin='minecraft'] input[type='range'].hc-range::-webkit-slider-thumb,
-[data-skin='minecraft'] input[type='range'].hc-range::-moz-range-thumb {
-  transition: none;
+[data-skin='minecraft'] :is(.mem-bar, .hc-range) {
+  --thumb-w: 16px;
+  --thumb-h: 24px;
+  --thumb-r: 0px;
+  --thumb-transform: scale(1);
+  --thumb-transition: none;
+  --thumb-bg: linear-gradient(90deg, var(--mc-bevel-dark) 50%, var(--mc-bevel-light) 50%) center / 4px 8px no-repeat,
+    var(--mc-grip, var(--mc-button-bg));
+  --thumb-border: 2px solid var(--mc-border-black);
+  --thumb-shadow: inset 2px 2px 0 var(--mc-bevel-light), inset -2px -2px 0 var(--mc-bevel-dark);
 }
-[data-skin='minecraft'] input[type='range'].hc-range:hover::-webkit-slider-thumb,
-[data-skin='minecraft'] input[type='range'].hc-range:hover::-moz-range-thumb {
-  background: var(--mc-button-hover);
+[data-skin='minecraft'] :is(.hc-range:enabled, .mem-bar[aria-disabled='false']):hover {
+  --mc-grip: var(--mc-button-hover);
 }
-[data-skin='minecraft'] input[type='range'].hc-range:active::-webkit-slider-thumb,
-[data-skin='minecraft'] input[type='range'].hc-range:active::-moz-range-thumb {
-  background: var(--mc-button-active);
-  box-shadow: inset 2px 2px 0 var(--mc-bevel-dark), inset -2px -2px 0 var(--mc-bevel-light);
+[data-skin='minecraft'] :is(.hc-range:enabled:active, .mem-bar[data-pressed='true']) {
+  --mc-grip: var(--mc-button-active);
+  --thumb-shadow: inset 2px 2px 0 var(--mc-bevel-dark), inset -2px -2px 0 var(--mc-bevel-light);
 }
 [data-skin='minecraft'] input[type='range'].hc-range:focus-visible,
 [data-skin='minecraft'] .mem-bar:focus-visible {
@@ -7482,24 +7603,11 @@ input[type='range'].hc-range:focus-visible {
   --mem-track-bg: var(--mc-slot);
   --mem-track-border: 2px solid var(--mc-border-black);
   --mem-track-shadow: inset 2px 2px 0 var(--mc-slot-dark), inset -2px -2px 0 var(--mc-slot-light);
-  --mem-used-bg: repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.14) 0 2px, transparent 2px 8px),
-    var(--mc-btn-accent);
-  --mem-reserved-bg: repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.12) 0 2px, transparent 2px 8px),
-    color-mix(in srgb, var(--mc-accent) 55%, var(--mc-slot));
-  --mem-thumb-w: 14px;
-  --mem-thumb-h: 24px;
-  --mem-thumb-r: 0;
-  --mem-thumb-bg: var(--mc-button-bg);
-  --mem-thumb-border: 2px solid var(--mc-border-black);
-  --mem-thumb-shadow: inset 2px 2px 0 var(--mc-bevel-light), inset -2px -2px 0 var(--mc-bevel-dark);
-  --mem-thumb-transform: translate(-50%, -50%);
 }
-[data-skin='minecraft'] .mem-bar:hover .mem-bar-thumb {
-  background: var(--mc-button-hover);
-}
-[data-skin='minecraft'] .mem-bar:active .mem-bar-thumb {
-  background: var(--mc-button-active);
-  box-shadow: inset 2px 2px 0 var(--mc-bevel-dark), inset -2px -2px 0 var(--mc-bevel-light);
+[data-skin='minecraft'] .mem-control {
+  --mem-used-bg: color-mix(in srgb, var(--mc-text) 60%, var(--mc-slot));
+  --mem-reserved-bg: repeating-linear-gradient(90deg, #0002 0 2px, transparent 2px 8px), #65ad36;
+  --mem-line: var(--mc-border-black);
 }
 
 /* ---- tui（命令行）：字符块分段轨道 + 光标块手柄 ---- */
@@ -7507,23 +7615,30 @@ input[type='range'].hc-range:focus-visible {
   --hc-range-track-h: 16px;
   --hc-range-track-r: 0;
   --hc-range-track-border: 1px solid var(--tui-border);
+  --hc-range-inset: 1px;
   --hc-range-track-shadow: none;
-  --hc-range-thumb-w: 10px;
-  --hc-range-thumb-h: 20px;
-  --hc-range-thumb-r: 0;
-  --hc-range-thumb-bg: var(--tui-accent);
-  --hc-range-thumb-border: 2px solid var(--tui-on-accent);
-  --hc-range-thumb-shadow: none;
-}
-[data-skin='tui'] input[type='range'].hc-range::-webkit-slider-runnable-track,
-[data-skin='tui'] input[type='range'].hc-range::-moz-range-track {
-  background:
+  --hc-range-track-bg:
     repeating-linear-gradient(90deg, transparent 0 7px, rgba(12, 12, 12, 0.45) 7px 8px),
     linear-gradient(
       90deg,
       var(--tui-accent) 0 var(--hc-range-fill),
       var(--tui-chip-bg) var(--hc-range-fill) 100%
     );
+}
+[data-skin='tui'] :is(.mem-bar, .hc-range) {
+  --thumb-w: 12px;
+  --thumb-h: 22px;
+  --thumb-r: 0px;
+  --thumb-transform: scale(1);
+  --thumb-transition: none;
+  --thumb-bg: var(--tui-accent);
+  --thumb-border: 2px solid var(--tui-on-accent);
+  --thumb-shadow: 0 0 0 1px var(--tui-accent);
+}
+[data-skin='tui'] :is(.hc-range:enabled, .mem-bar[aria-disabled='false']):hover { --thumb-bg: white; }
+[data-skin='tui'] :is(.hc-range:enabled:active, .mem-bar[data-pressed='true']) {
+  --thumb-bg: var(--tui-on-accent);
+  --thumb-border: 2px solid var(--tui-accent);
 }
 [data-skin='tui'] input[type='range'].hc-range:focus-visible,
 [data-skin='tui'] .mem-bar:focus-visible {
@@ -7537,16 +7652,12 @@ input[type='range'].hc-range:focus-visible {
   --mem-track-bg: var(--tui-chip-bg);
   --mem-track-border: 1px solid var(--tui-border);
   --mem-track-shadow: none;
+}
+[data-skin='tui'] .mem-control {
   --mem-used-bg: repeating-linear-gradient(90deg, transparent 0 7px, rgba(12, 12, 12, 0.4) 7px 8px),
-    var(--tui-accent);
+    #64727e;
   --mem-reserved-bg: repeating-linear-gradient(90deg, transparent 0 7px, rgba(12, 12, 12, 0.3) 7px 8px),
-    color-mix(in srgb, var(--tui-accent) 36%, var(--tui-chip-bg));
-  --mem-thumb-w: 10px;
-  --mem-thumb-h: 22px;
-  --mem-thumb-r: 0;
-  --mem-thumb-bg: var(--tui-accent);
-  --mem-thumb-border: 2px solid var(--tui-on-accent);
-  --mem-thumb-shadow: none;
+    var(--tui-accent);
 }
 
 /* ---- ba（蔚蓝档案）：晴空胶囊轨道 + 斜切平行四边形手柄 ---- */
@@ -7558,21 +7669,21 @@ input[type='range'].hc-range:focus-visible {
     var(--ba-sky-100) var(--hc-range-fill) 100%
   );
   --hc-range-track-border: 1px solid var(--ba-line-strong);
+  --hc-range-inset: 1px;
   --hc-range-track-shadow: inset 0 1px 2px rgba(31, 106, 185, 0.08);
-  --hc-range-thumb-w: 14px;
-  --hc-range-thumb-h: 20px;
-  --hc-range-thumb-r: 4px;
-  --hc-range-thumb-bg: linear-gradient(180deg, var(--ba-sky-400) 0%, var(--ba-sky-500) 100%);
-  --hc-range-thumb-border: 2px solid #ffffff;
-  --hc-range-thumb-shadow: 0 2px 6px -2px rgba(31, 106, 185, 0.45);
-  --hc-range-thumb-transform: skewX(-12deg);
 }
-[data-skin='ba'][data-theme='dark'] input[type='range'].hc-range {
-  --hc-range-thumb-border: 2px solid #eaf5ff;
-  --hc-range-thumb-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.55);
+[data-skin='ba'] :is(.mem-bar, .hc-range) {
+  --thumb-w: 14px;
+  --thumb-h: 22px;
+  --thumb-r: 4px;
+  --thumb-skew: -12deg;
+  --thumb-bg: linear-gradient(160deg, var(--ba-cyan), var(--ba-sky-500) 72%);
+  --thumb-border: 2px solid white;
+  --thumb-relief: 0 0 0 1px var(--ba-line-strong), 0 2px 5px #1f6ab940;
 }
-[data-skin='ba'] input[type='range'].hc-range:active::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px rgba(47, 155, 255, 0.18);
+[data-skin='ba'][data-theme='dark'] :is(.mem-bar, .hc-range) {
+  --thumb-border: 2px solid #eaf5ff;
+  --thumb-relief: 0 2px 8px -2px #0009;
 }
 [data-skin='ba'] input[type='range'].hc-range:focus-visible,
 [data-skin='ba'] .mem-bar:focus-visible {
@@ -7581,27 +7692,13 @@ input[type='range'].hc-range:focus-visible {
   border-radius: 999px;
 }
 [data-skin='ba'] .mem-bar {
-  --mem-track-h: 12px;
+  --mem-track-h: 10px;
   --mem-track-bg: var(--ba-sky-100);
   --mem-track-border: 1px solid var(--ba-line-strong);
   --mem-track-shadow: inset 0 1px 2px rgba(31, 106, 185, 0.08);
-  --mem-used-bg: linear-gradient(90deg, var(--ba-sky-500) 0%, var(--ba-cyan) 100%);
-  --mem-reserved-bg: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--ba-cyan) 45%, transparent),
-    color-mix(in srgb, var(--ba-sky-500) 36%, transparent)
-  );
-  --mem-thumb-w: 14px;
-  --mem-thumb-h: 22px;
-  --mem-thumb-r: 4px;
-  --mem-thumb-bg: linear-gradient(180deg, var(--ba-sky-400) 0%, var(--ba-sky-500) 100%);
-  --mem-thumb-border: 2px solid #ffffff;
-  --mem-thumb-shadow: 0 2px 6px -2px rgba(31, 106, 185, 0.45);
-  --mem-thumb-transform: translate(-50%, -50%) skewX(-12deg);
 }
-[data-skin='ba'][data-theme='dark'] .mem-bar {
-  --mem-thumb-border: 2px solid #eaf5ff;
-  --mem-thumb-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.55);
+[data-skin='ba'] .mem-control {
+  --mem-reserved-bg: linear-gradient(90deg, var(--ba-sky-500), var(--ba-cyan));
 }
 
 /* ---- win10：扁平直角轨道 + 方块手柄 ---- */
@@ -7614,12 +7711,17 @@ input[type='range'].hc-range:focus-visible {
     var(--fill-secondary-hover) var(--hc-range-fill) 100%
   );
   --hc-range-track-shadow: none;
-  --hc-range-thumb-w: 16px;
-  --hc-range-thumb-h: 16px;
-  --hc-range-thumb-r: 0;
-  --hc-range-thumb-bg: var(--fill-primary);
-  --hc-range-thumb-border: 2px solid var(--glass-bg);
-  --hc-range-thumb-shadow: none;
+}
+[data-skin='win10'] :is(.mem-bar, .hc-range) {
+  --thumb-w: 12px;
+  --thumb-h: 20px;
+  --thumb-r: 0px;
+  --thumb-bg: var(--fill-primary);
+  --thumb-border: 2px solid var(--surface-flat);
+  --thumb-shadow: 0 0 0 1px var(--fill-primary);
+}
+[data-skin='win10'] :is(.hc-range:enabled, .mem-bar[aria-disabled='false']):hover {
+  --thumb-bg: var(--text-primary);
 }
 [data-skin='win10'] input[type='range'].hc-range:focus-visible,
 [data-skin='win10'] .mem-bar:focus-visible {
@@ -7632,14 +7734,6 @@ input[type='range'].hc-range:focus-visible {
   --mem-track-r: 0;
   --mem-track-bg: var(--fill-secondary-hover);
   --mem-track-shadow: none;
-  --mem-used-bg: var(--fill-primary);
-  --mem-reserved-bg: color-mix(in srgb, var(--fill-primary) 40%, transparent);
-  --mem-thumb-w: 14px;
-  --mem-thumb-h: 18px;
-  --mem-thumb-r: 0;
-  --mem-thumb-bg: var(--fill-primary);
-  --mem-thumb-border: 2px solid var(--glass-bg);
-  --mem-thumb-shadow: none;
 }
 
 /* ---- 极简模式：所有主题统一退回扁平色块（无阴影 / 无渐变高光） ---- */
@@ -7653,13 +7747,24 @@ input[type='range'].hc-range:focus-visible {
   );
   --hc-range-track-border: 0;
   --hc-range-track-shadow: none;
-  --hc-range-thumb-w: 14px;
-  --hc-range-thumb-h: 14px;
-  --hc-range-thumb-r: 3px;
-  --hc-range-thumb-bg: var(--fill-primary);
-  --hc-range-thumb-border: 2px solid var(--surface-flat);
-  --hc-range-thumb-shadow: none;
-  --hc-range-thumb-transform: none;
+  --hc-range-inset: 0px;
+}
+:root[data-skin][data-mode='minimal'] :is(.mem-bar, input.hc-range) {
+  --thumb-w: 16px;
+  --thumb-h: 16px;
+  --thumb-r: 3px;
+  --thumb-bg: var(--fill-primary);
+  --thumb-border: 2px solid var(--surface-flat);
+  --thumb-shadow: none;
+  --thumb-transform: scale(1);
+  --thumb-transition: none;
+}
+:root[data-skin][data-mode='minimal'] :is(.mem-bar[data-pressed='true'], .hc-range:enabled:active) {
+  --thumb-bg: var(--text-primary);
+}
+[data-skin][data-mode='minimal'] .mem-control {
+  --mem-used-bg: color-mix(in srgb, var(--text-primary) 44%, var(--surface-flat));
+  --mem-reserved-bg: var(--fill-primary);
 }
 [data-skin][data-mode='minimal'] input[type='range'].hc-range:focus-visible {
   outline: 2px solid var(--fill-primary);
@@ -7672,45 +7777,68 @@ input[type='range'].hc-range:focus-visible {
   --mem-track-bg: var(--fill-secondary);
   --mem-track-border: 0;
   --mem-track-shadow: none;
-  --mem-used-bg: var(--fill-primary);
-  --mem-reserved-bg: color-mix(in srgb, var(--fill-primary) 40%, transparent);
-  --mem-thumb-w: 14px;
-  --mem-thumb-h: 14px;
-  --mem-thumb-r: 3px;
-  --mem-thumb-bg: var(--fill-primary);
-  --mem-thumb-border: 2px solid var(--surface-flat);
-  --mem-thumb-shadow: none;
-  --mem-thumb-transform: translate(-50%, -50%);
 }
 [data-skin][data-mode='minimal'] .mem-bar:focus-visible {
   outline: 2px solid var(--fill-primary);
   outline-offset: 2px;
   border-radius: 4px;
 }
-[data-skin][data-mode='minimal'] .mem-bar-track,
-[data-skin][data-mode='minimal'] .mem-bar-used,
-[data-skin][data-mode='minimal'] .mem-bar-reserved {
-  border-color: transparent;
-  background-image: none;
+[data-mode='minimal'] .mem-bar-used { box-shadow: none; }
+
+/* 关闭动效时保留按下配色与焦点环。不同浏览器的手柄伪元素不能拼到一个选择器列表里。 */
+:root:is([data-reduced-motion='true'], [data-mode='minimal']) :is(.mem-bar, .hc-range) {
+  --thumb-scale: 1;
+  --thumb-transition: none;
+}
+:root:is([data-reduced-motion='true'], [data-mode='minimal']) :is(.mem-bar, .mem-bar-thumb, .mem-tip, .mem-legend) {
+  transition: none;
+}
+:root:is([data-reduced-motion='true'], [data-mode='minimal']) .mem-bar {
+  --mem-time: 0ms;
+  transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  input[type='range'].hc-range::-webkit-slider-thumb,
-  input[type='range'].hc-range::-moz-range-thumb,
-  .mem-bar-thumb,
-  .mem-bar-used,
-  .mem-bar-reserved {
+  :root[data-skin] :is(.mem-bar, .hc-range) {
+    --thumb-scale: 1;
+    --thumb-transition: none;
+  }
+  :root[data-skin] :is(.mem-bar, .mem-bar-thumb, .mem-tip, .mem-legend) {
+    transition: none;
+  }
+  :root[data-skin] .mem-bar {
+    --mem-time: 0ms;
     transition: none;
   }
 }
 
 @media (prefers-contrast: more) {
-  input[type='range'].hc-range::-webkit-slider-thumb {
-    border-width: 3px;
+  :is(.mem-bar, .hc-range) {
+    --thumb-border: 3px solid var(--text-primary) !important;
   }
-  .mem-bar-thumb {
-    border-width: 3px;
+  .mem-bar-track { outline: 1px solid var(--text-primary); }
+  .mem-bar-used { border-right: 2px solid var(--surface-flat); }
+  .mem-legend { color: var(--text-primary); }
+}
+@media (forced-colors: active) {
+  .mem-control, input[type='range'].hc-range {
+    forced-color-adjust: none;
+    --mem-used-bg: GrayText !important;
+    --mem-reserved-bg: Highlight !important;
+    --mem-line: Canvas;
+    --hc-range-track-bg: linear-gradient(90deg, Highlight 0 var(--hc-range-fill), Canvas var(--hc-range-fill) 100%) !important;
+    --hc-range-track-border: 1px solid CanvasText !important;
+    --hc-range-inset: 1px !important;
   }
+  :is(.mem-bar, .hc-range) {
+    --mem-track-bg: Canvas !important;
+    --mem-track-border: 1px solid CanvasText !important;
+    --thumb-bg: Canvas !important;
+    --thumb-border: 3px solid CanvasText !important;
+    --thumb-shadow: none !important;
+  }
+  :is(.mem-bar, .hc-range):focus-visible { outline: 2px solid Highlight !important; }
+  .mem-legend, .mem-tip { color: CanvasText; background: Canvas; border-color: CanvasText; }
 }
 
 
@@ -8066,4 +8194,189 @@ input[type='range'].hc-range:focus-visible {
 }
 [data-skin][data-mode='minimal'] ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* 移动日志原生模态层：覆盖移动 WebView，保留安全区并维持至少 44px 触控目标。 */
+.hc-mobile-debug[open] {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: #0b0d14;
+  color: rgba(255, 255, 255, 0.9);
+}
+.hc-mobile-debug::backdrop {
+  background: #0b0d14;
+}
+.hc-mobile-debug__header {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+.hc-mobile-debug__header h1 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hc-mobile-debug__back {
+  min-width: 44px;
+  min-height: 44px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+}
+.hc-mobile-debug__content {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.hc-mobile-debug__toolbar {
+  min-height: 52px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  padding-inline: 0;
+}
+.hc-mobile-debug__toolbar button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.hc-mobile-debug__list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.hc-mobile-debug__error,
+.hc-mobile-debug__notice {
+  padding: 12px;
+  color: #ff9f9a;
+}
+.hc-mobile-debug__notice {
+  position: fixed;
+  inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto max(12px, env(safe-area-inset-left));
+  z-index: 2147483000;
+  border: 1px solid rgba(255, 159, 154, 0.35);
+  border-radius: 12px;
+  background: #0b0d14;
+}
+
+/* Tauri 专用 AI HUD：只给独立透明浮层和移动内嵌卡片提供样式。 */
+body.hc-tauri-ai-hud--page,
+body.hc-tauri-ai-hud--page #root {
+  overflow: hidden;
+  background: transparent !important;
+}
+.hc-tauri-ai-hud {
+  --hud-gap: 12px;
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + var(--hud-gap));
+  right: calc(env(safe-area-inset-right) + var(--hud-gap));
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 2 * var(--hud-gap)));
+  max-height: calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2 * var(--hud-gap));
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 2 * var(--hud-gap));
+  padding: 14px 16px;
+  overflow: hidden;
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.18));
+  border-radius: 18px;
+  background: var(--surface-flat, rgba(20, 24, 34, 0.94));
+  color: var(--text-primary, #fff);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.hc-tauri-ai-hud__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.hc-tauri-ai-hud__title {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.hc-tauri-ai-hud__status {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.7));
+  font-size: 11px;
+}
+.hc-tauri-ai-hud__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.hc-tauri-ai-hud[data-status='speaking'] .hc-tauri-ai-hud__dot {
+  background: #34c759;
+}
+.hc-tauri-ai-hud[data-status='thinking'] .hc-tauri-ai-hud__dot,
+.hc-tauri-ai-hud[data-status='listening'] .hc-tauri-ai-hud__dot {
+  background: #ff9f0a;
+}
+.hc-tauri-ai-hud__user,
+.hc-tauri-ai-hud__reply,
+.hc-tauri-ai-hud__scope {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.hc-tauri-ai-hud__user,
+.hc-tauri-ai-hud__scope {
+  color: var(--text-secondary, rgba(255, 255, 255, 0.7));
+  font-size: 11px;
+}
+.hc-tauri-ai-hud__user,
+.hc-tauri-ai-hud__reply {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 10;
+  overflow: hidden;
+}
+.hc-tauri-ai-hud__user {
+  -webkit-line-clamp: 2;
+}
+.hc-tauri-ai-hud--embedded {
+  z-index: 50;
+}
+.hc-tauri-ai-hud--embedded .hc-tauri-ai-hud__reply {
+  -webkit-line-clamp: 5;
+}
+@media (max-width: 480px) {
+  .hc-tauri-ai-hud {
+    --hud-gap: 8px;
+    padding: 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hc-tauri-ai-hud,
+  .hc-tauri-ai-hud * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

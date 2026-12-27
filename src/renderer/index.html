@@ -34,6 +34,11 @@
       html[data-theme='light'] {
         background-color: #eef1fa;
       }
+      #hc-liquid-glass-defs {
+        position: absolute;
+        overflow: hidden;
+        pointer-events: none;
+      }
       #hc-boot {
         display: none;
       }
@@ -122,8 +127,7 @@
   </head>
   <body>
     <!-- 液态玻璃折射滤镜（来源：Apple Liquid Glass 演示的 SVG 方案） -->
-    <svg id="hc-liquid-glass-defs" color-interpolation-filters="sRGB" aria-hidden="true"
-         style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none">
+    <svg id="hc-liquid-glass-defs" color-interpolation-filters="sRGB" aria-hidden="true" width="0" height="0">
       <defs>
         <filter id="hc-liquid-glass" x="-30%" y="-30%" width="160%" height="160%">
           <feGaussianBlur in="SourceGraphic" stdDeviation="0.6" result="hc_blur" />

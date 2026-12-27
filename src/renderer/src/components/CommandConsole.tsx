@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { activeGameDir, useApp } from '../store'
 import { useRuntimeActions } from '../runtime'
-import { visibleNav, type PageId } from './Sidebar'
+import type { PageId } from './Sidebar'
+import { usePluginNav } from '../plugins/provider'
 
 /**
  * TUI 主题的「纯命令行」模式：点击窗口底部的提示符行后覆盖整个内容区（保留顶部标签栏，
@@ -33,6 +34,7 @@ export function CommandConsole({
 }): JSX.Element {
   const { t, settings, selectedAccount } = useApp()
   const { launch } = useRuntimeActions()
+  const nav = usePluginNav()
   const prompt = `PS ${activeGameDir(settings)}>`
   const [lines, setLines] = useState<Line[]>(() => [{ id: 0, kind: 'hint', text: t('terminal.hint') }])
   const [input, setInput] = useState('')
@@ -79,7 +81,7 @@ export function CommandConsole({
     const [head, ...rest] = raw.split(/\s+/)
     const command = head.toLowerCase()
     const arg = raw.slice(head.length).trim()
-    const pages = visibleNav(settings).map((item) => item.id).join(' / ')
+    const pages = nav.map((item) => item.id).join(' / ')
 
     switch (command) {
       case 'help':
@@ -109,7 +111,7 @@ export function CommandConsole({
           append('output', t('terminal.page.list', { pages }))
           return
         }
-        if (!visibleNav(settings).some((item) => item.id === arg)) {
+        if (!nav.some((item) => item.id === arg)) {
           append('error', t('terminal.page.invalid', { page: arg, pages }))
           return
         }
@@ -233,7 +235,7 @@ export function CommandConsole({
       const prefix = match[2]!.toLowerCase()
       const command = value.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
       const candidates = command === 'page' || command === 'set-location'
-        ? visibleNav(settings).map((item) => item.id)
+        ? nav.map((item) => item.id)
         : COMMANDS
       const found = candidates.filter((item) => item.toLowerCase().startsWith(prefix))
       if (found.length === 1) setInput(value.slice(0, value.length - prefix.length) + found[0])

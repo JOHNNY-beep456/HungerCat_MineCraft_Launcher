@@ -154,6 +154,7 @@ pub(crate) fn plugin()->tauri::plugin::TauriPlugin<tauri::Wry>{
                                 let frame=args.Frame()?.cast::<ICoreWebView2Frame2>()?;
                                 let frame_app=created_app.clone();
                                 let mut binding=FrameBinding::default();
+                                let mut plugin_bound=false;
                                 let mut reported=false;
                                 let starting=FrameNavigationStartingEventHandler::create(Box::new(move|_,args|{
                                     if let Some(args)=args {
@@ -162,7 +163,12 @@ pub(crate) fn plugin()->tauri::plugin::TauriPlugin<tauri::Wry>{
                                         let allowed={
                                             let state=frame_app.state::<State>();
                                             !state.closed.load(Ordering::Acquire) && state.guard_ready.load(Ordering::Acquire)
-                                                && state.frames.lock().map(|mut frames|binding.navigation(&mut frames,parsed.as_ref())).unwrap_or(false)
+                                                && !plugin_bound && if binding.generation.is_none() && parsed.as_ref().is_some_and(|url|frame_app.state::<crate::plugins::Frames>().navigation(url,true)) {
+                                                    plugin_bound=true;
+                                                    true
+                                                } else {
+                                                    state.frames.lock().map(|mut frames|binding.navigation(&mut frames,parsed.as_ref())).unwrap_or(false)
+                                                }
                                         };
                                         if !allowed {
                                             args.SetCancel(true)?;
@@ -190,7 +196,8 @@ pub(crate) fn plugin()->tauri::plugin::TauriPlugin<tauri::Wry>{
                                 let mut raw=Default::default();let parsed=args.Uri(&mut raw).map(|_|CoTaskMemPWSTR::from(raw).to_string()).ok().and_then(|u|Url::parse(&u).ok());
                                 let state=app.state::<State>();
                                 let allowed=!state.closed.load(Ordering::Acquire) && state.guard_ready.load(Ordering::Acquire)
-                                    && parsed.as_ref().is_some_and(|url|url.as_str()=="about:blank" || ticket_token(url).is_some_and(|token|state.frames.lock().map(|frames|frames.permits_navigation(token)).unwrap_or(false)));
+                                    && parsed.as_ref().is_some_and(|url|url.as_str()=="about:blank" || app.state::<crate::plugins::Frames>().navigation(url,false)
+                                        || ticket_token(url).is_some_and(|token|state.frames.lock().map(|frames|frames.permits_navigation(token)).unwrap_or(false)));
                                 if !allowed {args.SetCancel(true)?;}
                             }
                             Ok(())

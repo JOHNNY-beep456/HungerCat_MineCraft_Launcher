@@ -11,15 +11,14 @@
 // 与「液态玻璃」皮肤互斥：设置里两者共用一个 experimental 字段。
 // ---------------------------------------------------------------------------
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from 'react'
-// NAV 用于查图标 / 标题元数据（不受可见性影响）；visibleNav 用于实际渲染哪些入口。
-import { NAV, visibleNav, type PageId } from './Sidebar'
+import { Suspense, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import type { PageId } from './Sidebar'
+import { usePluginNav } from '../plugins/provider'
 import { Avatar, Icon } from './ui'
 import { activeGameDir, useApp } from '../store'
 import { useRuntime } from '../runtime'
 import { LazyInstanceManagePage, PageFallback, renderPage } from '../pages/router'
 import { FileManager } from './FileManager'
-import { isBaRecruitUnlocked, subscribeBaRecruitUnlock } from '../pages/ba-recruit/unlock'
 
 /** 启动器 logo 的 URL（与 TitleBar 同一份文件；理由见该处注释）。 */
 const logo = `${import.meta.env.BASE_URL}logo.png`
@@ -94,8 +93,10 @@ export function Win10Desktop(): JSX.Element {
   const dragRef = useRef<{ key: string; dx: number; dy: number } | null>(null)
 
   // 导航项与侧栏共用同一份过滤规则（本地模式隐藏联网入口；联机实验性默认隐藏）。
-  const baRecruitUnlocked = useSyncExternalStore(subscribeBaRecruitUnlock, isBaRecruitUnlocked, () => false)
-  const nav = useMemo(() => visibleNav(settings, baRecruitUnlocked), [settings, baRecruitUnlocked])
+  const nav = usePluginNav()
+  useEffect(() => {
+    setWins((ws) => ws.filter((w) => w.filePath || w.managingId || nav.some((item) => item.id === w.page)))
+  }, [nav])
 
   /* --- 强置顶外壳：进入即全屏 + 最高层级置顶 + 从系统任务栏隐藏，
          让 Windows 的任务栏与开始菜单都盖不进来；退出该模式（组件卸载）时还原， */
@@ -167,10 +168,10 @@ export function Win10Desktop(): JSX.Element {
 
   const metaOf = useCallback(
     (page: PageId): { title: string; icon: string } => {
-      const item = NAV.find((n) => n.id === page)
-      return { title: t(`nav.${page}`), icon: item?.icon ?? 'cube' }
+      const item = nav.find((n) => n.id === page)
+      return { title: item?.label ?? page, icon: item?.icon ?? 'cube' }
     },
-    [t]
+    [nav]
   )
 
   /* ---------------- 窗口操作 ---------------- */
@@ -181,6 +182,7 @@ export function Win10Desktop(): JSX.Element {
 
   const openPage = useCallback(
     (page: PageId) => {
+      if (!nav.some((item) => item.id === page)) return
       setStartOpen(false)
       setWins((ws) => {
         if (ws.some((w) => w.key === page)) {
@@ -208,7 +210,7 @@ export function Win10Desktop(): JSX.Element {
         ]
       })
     },
-    [metaOf]
+    [metaOf, nav]
   )
 
   // 消费全局导航请求：桌面模式下把目标页面作为窗口打开（如启动游戏后自动打开「启动游戏」）。
@@ -342,7 +344,7 @@ export function Win10Desktop(): JSX.Element {
             key={item.id}
             type="button"
             className={`win10-icon${selected === item.id ? ' is-selected' : ''}`}
-            aria-label={t(`nav.${item.id}`)}
+            aria-label={item.label}
             onMouseDown={(e) => {
               e.stopPropagation()
               setSelected(item.id)
@@ -351,12 +353,12 @@ export function Win10Desktop(): JSX.Element {
             onKeyDown={(e) => {
               if (e.key === 'Enter') openPage(item.id)
             }}
-            title={t('shell.win10.openOnDoubleClick', { name: t(`nav.${item.id}`) })}
+            title={t('shell.win10.openOnDoubleClick', { name: item.label })}
           >
             <span className="win10-icon-tile">
               <Icon name={item.icon} size={24} />
             </span>
-            <span className="win10-icon-label">{t(`nav.${item.id}`)}</span>
+            <span className="win10-icon-label">{item.label}</span>
           </button>
         ))}
 
@@ -459,7 +461,7 @@ export function Win10Desktop(): JSX.Element {
                 />
               </Suspense>
             ) : (
-              renderPage(w.page, openManage, null, undefined, settings.enableMultiplayer, settings.aiEnabled)
+              renderPage(w.page, openManage, null, openPage, settings.enableMultiplayer, settings.aiEnabled)
             )}
           </div>
         </section>
@@ -502,7 +504,7 @@ export function Win10Desktop(): JSX.Element {
               <span style={{ color: 'var(--fill-primary)', display: 'inline-flex' }}>
                 <Icon name={item.icon} size={18} />
               </span>
-              <span className="text-[13px] font-medium">{t(`nav.${item.id}`)}</span>
+              <span className="truncate text-[13px] font-medium">{item.label}</span>
             </button>
           ))}
           <div style={{ height: 1, background: 'var(--divider)', margin: '10px 0' }} />
@@ -549,7 +551,7 @@ export function Win10Desktop(): JSX.Element {
         ))}
 
         <div className="win10-tray">
-          {activeDownloads.length > 0 && (
+          {activeDownloads.length > 0 && nav.some((item) => item.id === 'downloads') && (
             <button
               type="button"
               className="win10-task-btn"

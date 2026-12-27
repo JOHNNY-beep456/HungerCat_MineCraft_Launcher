@@ -12,7 +12,7 @@
 | 技术栈 | 主产品为 Tauri v2 + Rust + React/TypeScript；**Electron 版已归档到 `HCMCL_old/`（2026-11-14），不再随根构建**，仅作对照；Lite 为独立产品 |
 | 样式 | **单文件** `src/renderer/src/index.css`（8000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
 | 服务端 | PHP，位于 `server/`，**gitignore，不入库**，手动部署 |
-| 当前版本 | 以 `package.json` 为准；当前 `0.8.9`（Android versionCode 9904），批次进度及验证时间点见 `plan.md` 第 43–111 节 |
+| 当前版本 | 以 `package.json` 为准；当前 `0.9.0`（Android versionCode 10020），批次进度及验证时间点见 `plan.md` 第 43–116 节 |
 | 社区版 | HCMCL CE 在独立仓库 `JOHNNY-beep456/HCMCL-CE`；本地 `HCMCL CE/` 是独立 Git 仓库，父仓库 `.gitignore` 已排除，禁止在父仓库内提交其文件；CE 已合并进原服务端（`server/ce/` 模块、`server/pages/` 页面、`api.php` 的 `/api/v1`、`data.json` 的 `ce` 字段、`server/admin/` 审核标签） |
 
 ```bash
@@ -102,7 +102,8 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
   - Windows job 用 `ilammy/msvc-dev-cmd` 切目标架构（x64 / x86 / amd64_arm64），
     否则 `LIB` 会指向 x64 的 `kernel32.lib`；arm64 还要把 `C:\Program Files\LLVM\bin` 加进 PATH
     （ring 的汇编需要 clang）。
-  - 打标签会汇总成 **Draft Release**，正文即更新日志；需要人工核对后再「发布」。
+  - 打标签会汇总成 **Draft Release**，工作流按标签去掉 `v` 后精确匹配 `CHANGELOG.md` 的 `## 版本号（日期）` 标题，缺少条目会停止汇总。即使个别架构失败也可能生成草稿，发布前要核对作业和附件。
+  - 发布矩阵为 Windows x64 / x86 / arm64、Linux x86_64 / aarch64 / armv7l、macOS x86_64 / aarch64。armv7l 仅出 deb；Linux / macOS 由 Actions 构建。该工作流**不构建 Android**；同步 versionCode 不代表 Android APK 已出包。
   - **更新日志 / Release 正文只写更新日志条目**：GitHub Release 与 `CHANGELOG.md` 的对应版本小节只保留版本标题与
     更新日志列表，**不要**附加「说明」「产物」等段落（产物清单直接看 Release 附件）；`README.md` 也只写项目介绍与
     最新版更新日志，不再保留旧版本日志。需要替换 Release 正文时用
@@ -506,8 +507,8 @@ TUI 界面，另有 `page` / `versions` / `launch` / `clear`。命令行下的�
 （不要套到 3D 玩家模型上）。BA 的斜切按钮 / 侧栏斜切选中项 / 标题蓝条 / 设置页蓝条都在 `index.css` 的 BA 段末尾：
 主按钮与危险按钮用 `::before` + `clip-path` 斜切（文字保持正体、不裁切焦点框），侧栏选中项对 `.mica` 加 `clip-path`
 并强制白字；通用 `.glass::before/::after` 隐藏规则必须排在 `.launch-controls` 的饰条 / 水印规则之前，别把水印隐藏了。
-`mac`（液态玻璃）与 `frosted`（模糊玻璃）在 `pages/settings/rows.tsx` 的主题下拉里已 `disabled: true` 置灰不可选
-（`Select` 禁用项悬停也不高亮）；类型枚举、Rust 校验与旧配置仍保留，不要删除或回改，否则已有配置会被拒绝。
+`mac`（液态玻璃）与 `frosted`（模糊玻璃）在 `pages/settings/rows.tsx` 的主题下拉中均可选。后者的根标记为
+`data-skin="glass"` + `data-frosted="on"`；只匹配 `glass` 会误伤默认主题。两者的光源约定见 §4.20。
 
 **BA 招募彩蛋（0.8.8-dev4，后续改为永久解锁菜单）**：
 
@@ -584,9 +585,8 @@ TUI 界面，另有 `page` / `versions` / `launch` / `clear`。命令行下的�
 - **淡出靠 `html[data-boot='ready']`，靠 CSS 隐藏，不做 DOM 查询**：`main.tsx` 在界面提交后
   先 `await waitForBoot(3000)`（见下一条），再由双 `requestAnimationFrame` 置这个标记，
   **失败分支也要置**，否则错误文字会被骨架盖住，表现成「永远转圈」。
-  不要改成 `document.getElementById('hc-boot').remove()`：`test-tauri-ai-hud.mjs` 的入口夹具里
-  `document` 只有 `getElementById('root')`，也不带 `documentElement`——写上就是新的假失败。
-  `main.tsx` 里所有访问 `document.documentElement` 的写法都必须能容忍它不存在。
+  `test-tauri-ai-hud.mjs` 的入口夹具提供 `documentElement.dataset/style`、可控时钟和 `waitForBoot`，
+  校验平台标记及主窗等待，受限窗口必须跳过启动检查；缺少这些依赖会让 VM 在渲染前报错。
 - **桥接安装是同步的，入口 chunk 要并行加载**：`installTauriApi()` 返回时 `window.api` 已在位，
   所以 `bootstrap()` 在 `await installation.ready` 之前就发起 `import('./App')`（仅主窗口），
   事件注册的 IPC 往返与入口 chunk 的解析重叠。**不要改回「先 await ready 再 import App」**——
@@ -607,13 +607,13 @@ TUI 界面，另有 `page` / `versions` / `launch` / `clear`。命令行下的�
     遮罩撤掉 → 检查才开始」，正好退回要修的那个毛病。`scripts/test-boot-gate.mjs` 守着这条。
   - 载入界面里的步骤文字写的是 `#hc-boot-task`（`index.html` 的静态节点），
     由 `startup.ts` 直接写 `textContent`，**不要**为此把 React 挂到骨架上。
-- **除首页外，页面全部按需加载**（`pages/router.tsx` 的 `React.lazy`）。加页面时照抄现有写法：
+- **除首页外，页面全部按需加载**（`builtin-plugins/routes.tsx` 的 `React.lazy`，入口为 `pages/router.tsx`）。加页面时照抄现有写法：
   `const XxxPage = lazy(() => import('./XxxPage').then((m) => ({ default: m.XxxPage })))`，
   **保持变量名与导出名一致**，switch 分支里继续写 `return <XxxPage />` ——
   `scripts/test-tauri-ai-chat.mjs` 对 `case 'chat': … return <AiChatPage />` 这段源码文本做正则断言，
   改名或改写这一行会直接把测试判红。三条硬约束：
   1. `HomeRoute`（内置主页 / 自定义主页）必须**静态导入**，它是首屏；
-  2. Suspense 边界收在 `router.tsx` 的 `withSuspense` 里，调用方（`App` / `Win10Desktop`）不要再包一层；
+  2. 内置页 Suspense 边界在 `builtin-plugins/routes.tsx` 的 `withSuspense`，插件管理与沙箱的边界在 `pages/router.tsx`，调用方（`App` / `Win10Desktop`）不要再包一层；
   3. 不经过 `renderPage` 的实例管理页用导出的 `LazyInstanceManagePage`，两个入口都要包
      `<Suspense fallback={<PageFallback />}>`。占位刻意留空（本地 chunk 只要几毫秒，画「加载中」反而闪）。
   改完看 `npm run build:tauri:web` 的产物：`App-*.js` 应保持在 160 kB 量级，
@@ -857,11 +857,16 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
   `rangeStyle(value, min, max)` 行内写入已填充百分比 `--hc-range-fill`（自动夹到 0..100）。
   不要再写裸 range（浏览器默认样式）或只靠 `accent-color`。联机设置保留 `mp-range` 兼容类即可，
   该类的旧样式已并入 `.hc-range` 基础段。
-- **首页内存分配条**：`pages/HomePage.tsx` 的 `role="slider"` 必须保持
-  `.mem-bar` + `.mem-bar-track` / `.mem-bar-used` / `.mem-bar-reserved` / `.mem-bar-thumb` 结构，
-  滑块位置取 `usedPct + reservedPct`（夹到 1%..99%，避免贴边被裁）；`mem-bar-thumb` 设
-  `pointer-events: none`，只做视觉分界，拖动仍由根节点统一处理。**不要在 JSX 里写内联 background /
-  transition**：`color-mix()` 无法在过渡中插值，切皮肤后颜色会卡在旧值。
+- **首页内存分配条**：`pages/HomePage.tsx` 的 `.mem-bar[role=slider]` 统一接收指针与键盘；
+  `.mem-bar-track` 内的已用和预留段、手柄、气泡共用 `--mem-start` / `--mem-end`（0..1）。
+  手柄位置限制在 1%..99%，手柄和提示均不接收指针。绘制和位移换算必须使用相同的 `span`：
+  已知内存时为物理总量，探测失败时为备用上限减 1024 MB。按剩余内存换算会导致占用越高、手柄越跟不上鼠标。
+  按下后冻结采样，松开 / 失焦 / 取消时恢复；只有自动分配和采样刷新启用位置过渡。
+  分段和图例的颜色写在 `.mem-control`，不要在 JSX 里写内联 `background` / `transition`。
+- **手柄共用 `--thumb-*`**：主题下 `:is(.mem-bar, .hc-range)` 同时控制两种手柄。原生轨道有边框时
+  `--hc-range-inset` 要等于边框宽度，否则 WebView2 手柄偏下。WebKit 与 Mozilla 私有伪元素分开写，
+  混写会让不识别其中一项的浏览器丢弃整条规则。玻璃光源只测固定滑杆，按 `--mem-position` /
+  `--hc-range-ratio` 换算移动手柄的局部坐标，勿在 `pointermove` 中重测手柄。
 - **样式集中在 `index.css` 末尾的「拖动条」与「滚动条」两段**：基础 `.hc-range` / `.mem-bar` 只提供
   默认玻璃皮肤令牌，11 套皮肤（glass 含 `[data-frosted='on']`、mica、mac、material 含
   `[data-material='expressive']`、github、winui3、winui2、minecraft、tui、ba、win10）分别用
@@ -906,19 +911,28 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 - 修改便携 ZIP 布局或新增便携产物文件时，必须同步 `PORTABLE_PAYLOAD_FILES`、提取白名单与替换脚本。前端 `UpdateInfo.kind` 来自服务端产物，便携模式文案使用三语 `shell.update.*Portable` / `settings.update.*Portable` 键。
 - 回归测试：`cargo test --manifest-path src-tauri/Cargo.toml --lib portable`（便携 / 安装版产物选择、脚本路径转义、ZIP 白名单提取、路径穿越 / 非 MZ / 缺标记拒绝）。
 
-### 4.20 液态玻璃 / 模糊玻璃鼠标光源（0.8.9-dev4）
+### 4.20 液态玻璃 / 模糊玻璃鼠标光源（0.8.10-dev1）
 
-- `src/renderer/src/liquid-glass-light.ts` 负责全局光源：鼠标坐标换算成每个控件最近的边缘热点，写入 `--lg-light-x/y/strength`；`components/LiquidGlassLight.tsx` 在 `App.tsx` 挂载，仅在 `experimental` 为 `mac` 或 `frosted`、非极简、未开启 `reducedMotion`、系统未要求降级时启动。
-- 两个主题共用管理器但参数分开登记：`[data-skin='mac']` 与 `:root[data-frosted='on']` 各自提供 `--lg-light-rgb / alpha / radius / range`。修改时不要只改液态玻璃的参数。
+- `App.tsx` 在桌面 `mac` / `frosted` 下只挂载 `components/LiquidGlassLight.tsx`，它同时绘制环境光晕和镜边；其它主题继续挂 `CursorGlow`。两者同挂会叠出双光晕和两套帧循环。
+- `src/renderer/src/liquid-glass-light.ts` 只在窗口坐标系内平滑一次指针位置，再把局部坐标写到 `--lg-light-x/y`。旧版投影到最近边缘，在输入框中线上下会突然切边；**框外坐标允许为负或超过控件尺寸**，矩形距离仅用于范围剔除。两层径向渐变共用中心，分别由 `[data-skin='mac']` 与 `:root[data-frosted='on']` 登记镜面 / 柔光半径、颜色、强度及范围。
 - **不要把 `@property` 改回 `inherits: false`**：伪元素 `::before` 需要从所属控件继承变量，否则反光环会恒为 0；嵌套控件（如 `.mica-well` 内的 `.mica`）靠控件选择器上的默认 0 值阻断继承泄漏。
 - 控件选择器 `.btn`、`.chip`、`.mica`、`.mica-well`、`.input:not(.select-seamless)`、`.mp-input`、`.mp-hotkey`、`button[role='switch']`、`button[role='checkbox']`，以及大块玻璃容器 `.glass`、`.glass-strong`、`.glass-soft`。小控件用 `::before` 1px 遮罩环，大块容器用独立的 `::after` 遮罩环，避免覆盖 `.glass` 既有静态 `::before` 镜边与内容；两者共用同一套控件变量但各自有降级规则。**不要把 Tailwind `absolute` 的 `.mica` 改成 `position: relative`**：定位规则必须继续排除 `[class~='absolute']`、`[class~='fixed']`、`[class~='sticky']`，否则会破坏侧栏 / 分段控件选中态。
-- 原生 `input` / `textarea` 不支持 `::before`，因此使用 `background-image` 径向高光并设置 `background-origin: border-box`；原生控件上只能改 `background-image`，不能像伪元素那样写 `opacity` / `display:none`（否则会把输入框本身隐藏）。
+- 原生 `input` / `textarea` 用 `background-origin: border-box` + `background-clip: border-area`，末层 `none` 保留整块底色。旧 WebView 用缓存尺寸裁成四条 1px 背景。降级只清 `background-image`，别给输入框写 `opacity` / `display:none`（会把文字一起隐藏）。伪元素的原点要另计 `clientLeft/Top`；定位选择器的 `:not(...)` 必须紧跟控件，换行空白会误改子元素定位。
 - 指针事件只驱动一个 rAF，控件矩形在初始化 / 滚动 / 缩放 / `ResizeObserver` / `MutationObserver` 变更后统一测量；不要在 `pointermove` 里直接遍历 `getBoundingClientRect()`。动态光源不修改 `backdrop-filter` / `filter`。
-- 热点位置与强度必须走 `animateTargets()` 的时间插值（`POSITION_TAU_MS` / `STRENGTH_TAU_MS`）：输入框高度较矮，指针跨过中线时最近边缘会在上下 / 左右间切换，直接写目标值会让光斑瞬移；离开时也要先淡出到阈值再移除内联变量。不要在 `updateDesiredTargets()` 里直接写样式。
+- `frame()` 用 18ms 位置时间常数、40ms 淡入、75ms 淡出，首帧前多次移动取最后一次；`paintLight()` 仅写变化的值。离窗时光晕与镜边同步淡出，失焦或隐藏立即清理；达到目标后停止排帧。禁用控件及其后代由 `closest` 排除，分段控件的 `.mica-well` 需同步 `aria-disabled`。
 - 降级必须同时存在于 TS 与 CSS：`prefers-reduced-motion: reduce`、`prefers-reduced-transparency: reduce`、`prefers-contrast: more`、`[data-reduced-motion='true']`、`@supports not (backdrop-filter)` 与极简模式都关闭反光。
-- 回归测试：`node scripts/test-liquid-glass-light.mjs`（边缘热点几何 / 衰减、选择器、主题范围、降级与 CSS 遮罩断言）。
+- 回归测试：`node scripts/test-liquid-glass-light.mjs`（窗口坐标换算、模拟动画帧、反向跟随、滚动、淡出、停帧与 CSS 遮罩断言）。
 
 ---
+
+### 4.21 桌面插件（0.9.0）
+
+- 主版保留 `update:*`。源码与开发包直接位于主仓库，不能依赖 `HCMCL CE/` 工作区或复制它的去更新逻辑。新增内置页在 `builtin-plugins/index.ts` 和 `builtin-plugins/routes.tsx` 同步登记；侧栏、横向导航、Win10 桌面、TUI 共用 `usePluginNav()`。首页、设置、`_plugins` 始终可用，移动端不挂载外部插件。
+- **同名插件更新后不能沿用授权或首页**：ID 与版本号不能唯一标识一次安装，重装时会复用。授权、打开页面、私有存储请求、卸载及首页选择都绑定 `revision`。安装后默认禁用，必须确认 `permissions` 和 `network.origins` 的完整并集，`net:origins:` 兼容写法在解析时合并。本地模式禁止市场请求，切换模式重建 iframe 以更换 CSP。
+- **插件卸载和批量禁用用 `PluginDialog`**：Tauri 的 dialog 插件把 `window.confirm()` 换成异步函数，直接用 `if (window.confirm(...))` 会把 Promise 当成同意；主窗口还会拒绝未开放的原生对话框调用。实机验证要分别检查「取消」、Esc、确认三条路径，前两条不能改变插件状态或重置首页。
+- **静态 SVG 的 `style` 属性可能被 WebView2 拦截**：Tauri 给 `style-src` 注入 nonce 后，`'unsafe-inline'` 对属性不再生效。`index.html` 的玻璃滤镜用 `width="0" height="0"` 和原有 `<style>` 中的选择器定位，避免 SVG 按默认尺寸占据顶部空间。不要放宽 CSP。
+- 保持 `sandbox="allow-scripts"`、每帧独立票据、单次文档加载、WebView2 两级导航检查与 `MessageChannel`。插件只能通过 `plugins/capabilities.ts` 的白名单使用业务能力。插件清单和私有 JSON 不走 `resolveBackendValue`，否则用户字符串可能被当成三语提示截断。
+- 开发说明见 [插件开发](docs/plugin-development.md)。修改后运行 `npm run build:plugins`、`npm run typecheck`、`node scripts/test-i18n.mjs`、`cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- plugins:: channels_are_exact_and_separated homepage::protocol::`。`sdk.js` 由 Rust `include_str!` 注入，改动后需重新编译主程序。
 
 ## 5. 主进程 / Electron 陷阱（代码已归档至 `HCMCL_old/`，仅供对照）
 
@@ -1098,6 +1112,7 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 - 多数测试是**源码级断言**（正则匹配实现）。**移动代码时必须同步更新断言**，
   否则会留下"测试通过但早已失效"的假绿。
 - 测试文件常见自伤：
+  - 测试 VM 需要同时为 `native-invoke.ts` 和 `transport.ts` 加载真实的 `@shared/backend-text`；只模拟错误翻译会让成功响应缺少 `resolveBackendValue`。通道计数按调用、发送、事件分开，插件占 14 个调用和 1 个事件。
   - `const X = read(...)` 声明在使用之后 → **TDZ 报错**
   - 两个段落重复声明同名 `const` → 直接语法错误
   - 正则里 `\\` 与引号转义
@@ -1118,7 +1133,7 @@ done
 - [ ] 全量 `scripts/test-*.mjs` 全绿
 - [ ] `npm run build:tauri:web` 成功（需要安装包时 `npm run build:tauri`；本机打包前先按第 3 节注入 `LIB` 并清空 `NODE_OPTIONS`）
 - [ ] 新增/修改的 UI 文案三语齐全
-- [ ] 改动涉及构建产物时：`npm run fix:integrity:check` 无 Low
+- [ ] 改动涉及 Windows 构建产物时：`node scripts/fix-artifact-integrity.mjs --check src-tauri/target/release/bundle/nsis` 无 Low（交叉编译时改用对应目标目录；根 `package.json` 没有 `fix:integrity:check` 脚本）
 - [ ] **改版本时五处一致**（第 3 节末尾的四个 `grep` 全部命中同一段版本号）
 - [ ] **出 Android 包时**：`:app:compileUniversalReleaseKotlin` 通过 → `zipalign -p 4` → `apksigner sign` →
       `aapt2 dump badging` 的 `versionCode` 与 `native-code` 与预期一致 → 记录字节数与 sha256
@@ -1214,3 +1229,31 @@ Tauri / SDL 已有部分隔离原生场景记录，只能证明对应平台与�
 - 打包：`package-windows.ps1 -BuildDir <build> -Executable <build>\Release\HungerCatLite.exe -Version 0.7.6-dev2 -Architecture x64 -LicenseManifest <manifest.json> -RuntimeDirectories <VC143.CRT x64> -RuntimeLibraries @('msvcp140.dll','msvcp140_codecvt_ids.dll','vcruntime140.dll','vcruntime140_1.dll') -DistRoot <新的 dist 目录>`。命令行用 `-File` 传数组会被合并成单个字符串，必须在当前 PowerShell 会话用 `&` 调用。
 - 界面约定：侧边栏固定 208px，内容区从 x=256/y=138 开始；`button/choose/field` 等共享控件的 id 是 native-window 测试的点击契约，改布局时保留 id 与可滚动可达性。卡片使用 `rounded(panel)` 自动 1px 描边；新增颜色优先复用 `bg/panel/cardBorder/line/fg/muted/blue/red`。
 - 当前产物：`dist-native-20261201-ui/`（便携 ZIP、根级更新 ZIP 与 SHA-256）。未签名、未上传；真实游戏启动、外网账号与人工跨 DPI 视觉仍未验收。
+# Pirten 会话自动交接规则（Codex CLI / AGENTS.md）
+
+## 78~80 轮自动交接硬规则
+
+为避免触发单会话 100 次调用上限或 250K 输入上下文上限（本站不启用上下文压缩），请在长任务中严格执行以下交接流程：
+
+1. **主动计数与预警**：
+   - 在连续开发与工具调用过程中，持续关注当前会话累计工具/助手轮次与上下文体积。
+   - 正常阶段专注于端到端代码修改、命令验证与排查，无需提前打断任务。
+
+2. **触发交接时机（满足任一条件即执行）**：
+   - 当前会话助手/工具轮次达到 **78~80 轮**；
+   - 或自估当前上下文输入已接近 **180K~200K tokens**（长日志、大文件较多时提前触发）。
+
+3. **交接动作（写入 `HANDOFF.md` 后停下）**：
+   - 立刻将当前进行中的最小改动收尾到可编译/可定位状态，不要在临近上限时开启新的大重构。
+   - 在项目根目录创建或覆盖写入 `HANDOFF.md`，必须包含以下 5 节：
+     1. **当前总目标与验收标准**（一句话说明最终要做成什么、怎么算通过）
+     2. **已完成改动清单**（精确列出改过的文件路径、关键函数/符号与改动要点）
+     3. **已运行验证与真实结果**（命令、通过项、当前仍存在的失败点与原样报错摘要）
+     4. **未完成事项与下一步第一条指令**（按顺序写明新会话接手后立刻要做的 1~3 步）
+     5. **关键约束与已排雷结论**（明确不能碰的边界、已经试过但行不通的方案）
+   - 写完 `HANDOFF.md` 后，在回复中明确提醒用户：
+     > 「当前会话已接近 80 轮安全交接点，我已把完整进度、文件清单与下一步指令写入 `HANDOFF.md`。请新开一个会话，首句直接发送：`阅读 HANDOFF.md 继续执行`，即可无缝续接。」
+
+4. **新会话接手规则**：
+   - 当用户要求阅读 `HANDOFF.md` 继续时，先完整读取 `HANDOFF.md` 与其中提到的关键文件，再从「下一步第一条指令」继续推进，不要重复做已完成的改动。
+   - 全部任务验收完成后，可按需更新或清理 `HANDOFF.md`。

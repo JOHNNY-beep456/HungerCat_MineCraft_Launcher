@@ -187,10 +187,15 @@ async function entryFixture({ tauri = true, platform = 'win32', search = '?windo
   const window = { location: { search }, addEventListener(name) { eventNames.push(name) } }
   if (tauri) window.__TAURI_INTERNALS__ = {}
   else window.api = api
-  const document = { getElementById(name) { assert.equal(name, 'root'); return container } }
+  const document = {
+    documentElement: { dataset: {}, style: {} },
+    getElementById(name) { assert.equal(name, 'root'); return container }
+  }
+  let now = 0
+  const performance = { now: () => now }
   const testConsole = { warn() {}, error(...args) { errors.push(args) }, info() {} }
   // 日志 helper 与入口共用 window/console 和 realm，实际执行旁路安装而不复制实现。
-  const context = vm.createContext({ window, document, URLSearchParams, console: testConsole })
+  const context = vm.createContext({ window, document, performance, URLSearchParams, console: testConsole })
   const cache = new Map()
   function load(key) {
     if (cache.has(key)) return cache.get(key).exports
@@ -200,12 +205,13 @@ async function entryFixture({ tauri = true, platform = 'win32', search = '?windo
     const require = (name) => {
       imports.push(name)
       if (key === 'main' && name === './log-forwarding') return load('forwarding')
+      if (key === 'main' && name === './startup') return { async waitForBoot() { now += 500 } }
       assert.equal(key, 'main', `未声明的日志 helper 依赖 ${name}`)
       if (name === 'react') return { __esModule: true, default: react }
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx }
       if (name === 'react-dom/client') return { __esModule: true, default: { createRoot(node) { assert.equal(node, container); return { render(tree) { renders.push(tree) } } } } }
       if (name === './index.css') return {}
-      if (name === '../../tauri/bridge') return { installTauriApi() { window.api = api; return { ready: ready.promise } } }
+      if (name === '../../tauri/bridge') return { installTauriApi() { window.api = api; return { api, ready: ready.promise } } }
       if (name === './App') return { __esModule: true, default: components.App }
       if (name.startsWith('./components/')) {
         const component = name.slice('./components/'.length)
@@ -224,6 +230,10 @@ async function entryFixture({ tauri = true, platform = 'win32', search = '?windo
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(container.textContent, '', '入口不得落入初始化错误')
   assert.equal(errors.length, 0, '入口不得有未捕获初始化错误')
+  assert.equal(document.documentElement.dataset.platform, platform)
+  assert.equal(document.documentElement.dataset.boot, 'ready')
+  assert.equal(now, search === '' ? 500 : 0, '仅主窗口应等待启动检查')
+  if (readonlyPage) assert.equal(document.documentElement.style.backgroundColor, 'transparent')
   const renderedNames = () => walk(renders.at(-1), (node) => typeof node.type === 'function').map((node) => node.type.displayName)
   return { imports, renders, reports, eventNames, renderedNames, warn: () => testConsole.warn('fixture warning'), strict }
 }

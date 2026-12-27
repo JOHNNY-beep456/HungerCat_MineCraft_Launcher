@@ -1,15 +1,13 @@
 // ---------------------------------------------------------------------------
 // 液态玻璃 / 模糊玻璃：全局鼠标光源。
 //
-// 鼠标作为窗口内的光源，每个控件只关心自己最近的边缘热点。指针移到一个
-// 控件附近或跨过输入框中线时，边缘热点位置与强度通过时间插值平滑逼近目标，
-// 避免光斑在最近边缘之间瞬间跳变；离开后先淡出再移除样式。
+// 在窗口坐标系里只平滑一次光源。控件拿到的是同一光源的局部坐标（可以为负），
+// 由圆角遮罩和两层渐变逐像素决定受光量。矩形距离只用于剔除照不到的控件。
 //
 // 性能约定：
 //   · 指针事件只驱动一个 rAF，不在 pointermove 内读取布局
 //   · 控件矩形在初始化 / 滚动 / 缩放 / ResizeObserver 触发后统一测量
-//   · 只有正在发光或正在淡出的控件才会写入 CSS 变量
-//   · 不修改 backdrop-filter / filter，不创建逐帧动画
+//   · 只写实际变化的 CSS 变量；静止后停止调度，不修改 backdrop-filter / filter
 // ---------------------------------------------------------------------------
 import { subscribeCursor } from './cursor'
 
@@ -21,6 +19,8 @@ export const LIGHT_CONTROL_SELECTOR = [
   '.input:not(.select-seamless)',
   '.mp-input',
   '.mp-hotkey',
+  '.mem-bar',
+  'input.hc-range',
   "button[role='switch']",
   "button[role='checkbox']",
   '.glass',
@@ -29,30 +29,14 @@ export const LIGHT_CONTROL_SELECTOR = [
 ].join(',')
 
 const DEFAULT_RANGE = 180
-const MIN_STRENGTH = 0.01
 const SYNC_DELAY_MS = 80
-/** 热点位置的时间常数（ms）：越小越跟手，越大越柔和 */
-const POSITION_TAU_MS = 70
-/** 强度淡入 / 淡出的时间常数（ms） */
-const STRENGTH_TAU_MS = 90
+const POSITION_TAU_MS = 18
+const FADE_IN_TAU_MS = 40
+const FADE_OUT_TAU_MS = 75
 const SETTLE_POSITION = 0.15
 const SETTLE_STRENGTH = 0.003
 
-export type EdgeLightPoint = {
-  /** 控件局部坐标中的边缘热点 */
-  x: number
-  y: number
-  strength: number
-  /** 指针到最近边缘 / 矩形的距离，px */
-  distance: number
-}
-
-/**
- * 计算控件边缘离指针最近的热点。
- *
- * 指针在控件内时投到最近的矩形边；在控件外时取矩形上离指针最近的点。
- * 距离越远，强度按 smoothstep 衰减；超过 range 返回 null。
- */
+/** 只换算坐标，不把光源吸附到某一条边；相邻控件可同时接收到同一束光。 */
 export function computeEdgeLight(
   pointerX: number,
   pointerY: number,
@@ -61,49 +45,16 @@ export function computeEdgeLight(
   width: number,
   height: number,
   range: number
-): EdgeLightPoint | null {
+): { x: number; y: number } | null {
   if (!(width > 0) || !(height > 0) || !(range > 0)) return null
-
-  const right = left + width
-  const bottom = top + height
-  const insideX = pointerX >= left && pointerX <= right
-  const insideY = pointerY >= top && pointerY <= bottom
-
-  let edgeX: number
-  let edgeY: number
-  let distance: number
-
-  if (insideX && insideY) {
-    const dl = pointerX - left
-    const dr = right - pointerX
-    const dt = pointerY - top
-    const db = bottom - pointerY
-    distance = Math.min(dl, dr, dt, db)
-    if (distance === dl) {
-      edgeX = left
-      edgeY = pointerY
-    } else if (distance === dr) {
-      edgeX = right
-      edgeY = pointerY
-    } else if (distance === dt) {
-      edgeX = pointerX
-      edgeY = top
-    } else {
-      edgeX = pointerX
-      edgeY = bottom
-    }
-  } else {
-    edgeX = Math.min(Math.max(pointerX, left), right)
-    edgeY = Math.min(Math.max(pointerY, top), bottom)
-    distance = Math.hypot(pointerX - edgeX, pointerY - edgeY)
-  }
-
-  if (distance >= range) return null
-  const t = 1 - distance / range
-  const strength = t * t * (3 - 2 * t)
-  if (strength < MIN_STRENGTH) return null
-
-  return { x: edgeX - left, y: edgeY - top, strength, distance }
+  const x = pointerX - left
+  const y = pointerY - top
+  const dx = Math.max(-x, x - width)
+  const dy = Math.max(-y, y - height)
+  // 同时排除光源落在大面板深处、距四边都很远的情形。
+  if (Math.abs(Math.max(dx, dy)) >= range) return null
+  if (dx > 0 && dy > 0 && dx * dx + dy * dy >= range * range) return null
+  return { x, y }
 }
 
 function themeAllowsLight(): boolean {
@@ -120,29 +71,44 @@ function readRange(): number {
 
 type TargetState = {
   el: HTMLElement
+  field: boolean
+  needsSize: boolean
   left: number
   top: number
   width: number
   height: number
   visible: boolean
   active: boolean
-  /** 当前渲染值（插值后） */
-  x: number
-  y: number
-  strength: number
-  /** 本帧目标值（由指针位置计算） */
-  targetX: number
-  targetY: number
-  targetStrength: number
 }
 
-export function startLiquidGlassLight(): () => void {
+/** 仅比较内联声明，不触发布局或计算样式读取。 */
+function setVariable(style: CSSStyleDeclaration, name: string, value: string): void {
+  if (style.getPropertyValue(name) !== value) style.setProperty(name, value)
+}
+
+function writeLight(el: HTMLElement, x: number, y: number, strength: number): void {
+  setVariable(el.style, '--lg-light-x', `${x.toFixed(2)}px`)
+  setVariable(el.style, '--lg-light-y', `${y.toFixed(2)}px`)
+  setVariable(el.style, '--lg-light-strength', strength.toFixed(3))
+}
+
+function clearLight(el: HTMLElement): void {
+  el.style.removeProperty('--lg-light-x')
+  el.style.removeProperty('--lg-light-y')
+  el.style.removeProperty('--lg-light-strength')
+}
+
+export function startLiquidGlassLight(glow: HTMLElement): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return () => {}
 
   const targets = new Map<HTMLElement, TargetState>()
+  const needsFieldSize = !CSS.supports('background-clip', 'border-area')
   let range = readRange()
   let pointerX = 0
   let pointerY = 0
+  let lightX = 0
+  let lightY = 0
+  let strength = 0
   let hasPointer = false
   let frameId = 0
   let lastFrameAt = 0
@@ -160,28 +126,14 @@ export function startLiquidGlassLight(): () => void {
         })
       : null
 
-  function clearTarget(el: HTMLElement): void {
-    el.style.removeProperty('--lg-light-x')
-    el.style.removeProperty('--lg-light-y')
-    el.style.removeProperty('--lg-light-strength')
-  }
-
-  function writeTarget(state: TargetState): void {
-    const style = state.el.style
-    style.setProperty('--lg-light-x', `${state.x.toFixed(2)}px`)
-    style.setProperty('--lg-light-y', `${state.y.toFixed(2)}px`)
-    style.setProperty('--lg-light-strength', state.strength.toFixed(3))
-  }
-
   function resetTarget(state: TargetState): void {
+    if (!state.active) return
     state.active = false
-    state.x = 0
-    state.y = 0
-    state.strength = 0
-    state.targetX = 0
-    state.targetY = 0
-    state.targetStrength = 0
-    clearTarget(state.el)
+    clearLight(state.el)
+    if (state.needsSize) {
+      state.el.style.removeProperty('--lg-field-width')
+      state.el.style.removeProperty('--lg-field-height')
+    }
   }
 
   function clearActiveImmediate(): void {
@@ -190,6 +142,8 @@ export function startLiquidGlassLight(): () => void {
       frameId = 0
     }
     lastFrameAt = 0
+    strength = 0
+    clearLight(glow)
     for (const state of targets.values()) resetTarget(state)
   }
 
@@ -197,7 +151,7 @@ export function startLiquidGlassLight(): () => void {
     if (disposed) return
     const next = new Set<HTMLElement>()
     document.querySelectorAll<HTMLElement>(LIGHT_CONTROL_SELECTOR).forEach((el) => {
-      if (el.isConnected) next.add(el)
+      if (el.isConnected && !el.closest(':disabled, [aria-disabled="true"]')) next.add(el)
     })
 
     for (const [el, state] of targets) {
@@ -209,20 +163,18 @@ export function startLiquidGlassLight(): () => void {
 
     for (const el of next) {
       if (targets.has(el)) continue
+      const field = el.matches('input, textarea')
       targets.set(el, {
         el,
+        field,
+        // 滑杆只量固定的外框，移动手柄的局部坐标由 CSS 按当前比例换算。
+        needsSize: (field && needsFieldSize) || el.matches('.mem-bar, input.hc-range'),
         left: 0,
         top: 0,
         width: 0,
         height: 0,
         visible: false,
-        active: false,
-        x: 0,
-        y: 0,
-        strength: 0,
-        targetX: 0,
-        targetY: 0,
-        targetStrength: 0
+        active: false
       })
       resizeObserver?.observe(el)
     }
@@ -240,8 +192,9 @@ export function startLiquidGlassLight(): () => void {
         continue
       }
       const rect = state.el.getBoundingClientRect()
-      state.left = rect.left
-      state.top = rect.top
+      // 绝对定位的镜边从内边距盒开始；原生输入框背景从边框盒开始。
+      state.left = rect.left + (state.field ? 0 : state.el.clientLeft)
+      state.top = rect.top + (state.field ? 0 : state.el.clientTop)
       state.width = rect.width
       state.height = rect.height
       state.visible =
@@ -254,75 +207,32 @@ export function startLiquidGlassLight(): () => void {
     }
   }
 
-  function updateDesiredTargets(): void {
-    for (const state of targets.values()) state.targetStrength = 0
-    if (!hasPointer) return
-
+  function paintLight(): void {
+    writeLight(glow, lightX, lightY, strength)
     for (const state of targets.values()) {
-      if (!state.visible) continue
-      const light = computeEdgeLight(
-        pointerX,
-        pointerY,
+      const light = state.visible && computeEdgeLight(
+        lightX,
+        lightY,
         state.left,
         state.top,
         state.width,
         state.height,
         range
       )
-      if (!light) continue
-      state.targetX = light.x
-      state.targetY = light.y
-      state.targetStrength = light.strength
-    }
-  }
-
-  /**
-   * 用指数缓动逼近目标值。跨过输入框中线导致最近边缘从一侧切换到另一侧时，
-   * 光斑会沿控件内部平滑移动而不是瞬移；离开时强度淡出后再移除内联变量。
-   */
-  function animateTargets(dt: number): boolean {
-    const positionEase = 1 - Math.exp(-dt / POSITION_TAU_MS)
-    const strengthEase = 1 - Math.exp(-dt / STRENGTH_TAU_MS)
-    let animating = false
-
-    for (const state of targets.values()) {
-      const wantsLight = state.targetStrength > 0
-      if (!state.active && !wantsLight) continue
-      if (!state.active && wantsLight) {
-        state.active = true
-        state.x = state.targetX
-        state.y = state.targetY
-        state.strength = 0
-      }
-
-      state.x += (state.targetX - state.x) * positionEase
-      state.y += (state.targetY - state.y) * positionEase
-      state.strength += (state.targetStrength - state.strength) * strengthEase
-
-      const positionDone =
-        Math.abs(state.targetX - state.x) <= SETTLE_POSITION &&
-        Math.abs(state.targetY - state.y) <= SETTLE_POSITION
-      const strengthDone = Math.abs(state.targetStrength - state.strength) <= SETTLE_STRENGTH
-
-      if (positionDone && strengthDone) {
-        state.x = state.targetX
-        state.y = state.targetY
-        state.strength = state.targetStrength
-        if (!wantsLight) {
-          resetTarget(state)
-          continue
-        }
-        writeTarget(state)
+      if (!light) {
+        resetTarget(state)
         continue
       }
-
-      writeTarget(state)
-      animating = true
+      state.active = true
+      writeLight(state.el, light.x, light.y, strength)
+      if (state.needsSize) {
+        setVariable(state.el.style, '--lg-field-width', `${state.width}px`)
+        setVariable(state.el.style, '--lg-field-height', `${state.height}px`)
+      }
     }
-    return animating
   }
 
-  function frame(): void {
+  function frame(now: number): void {
     frameId = 0
     if (disposed) return
     if (!themeAllowsLight()) {
@@ -337,12 +247,23 @@ export function startLiquidGlassLight(): () => void {
       measureDirty = false
       measureTargets()
     }
-    updateDesiredTargets()
-
-    const now = performance.now()
     const dt = lastFrameAt > 0 ? Math.min(50, Math.max(4, now - lastFrameAt)) : 16.7
     lastFrameAt = now
-    if (animateTargets(dt)) scheduleFrame()
+    const positionEase = 1 - Math.exp(-dt / POSITION_TAU_MS)
+    lightX += (pointerX - lightX) * positionEase
+    lightY += (pointerY - lightY) * positionEase
+    const target = hasPointer ? 1 : 0
+    const tau = hasPointer ? FADE_IN_TAU_MS : FADE_OUT_TAU_MS
+    strength += (target - strength) * (1 - Math.exp(-dt / tau))
+    if (Math.abs(pointerX - lightX) <= SETTLE_POSITION) lightX = pointerX
+    if (Math.abs(pointerY - lightY) <= SETTLE_POSITION) lightY = pointerY
+    if (Math.abs(target - strength) <= SETTLE_STRENGTH) strength = target
+    if (strength === 0) {
+      clearActiveImmediate()
+      return
+    }
+    paintLight()
+    if (lightX !== pointerX || lightY !== pointerY || strength !== target) scheduleFrame()
     else lastFrameAt = 0
   }
 
@@ -361,20 +282,25 @@ export function startLiquidGlassLight(): () => void {
     }, SYNC_DELAY_MS)
   }
 
-  function onPointerMove(event: PointerEvent): void {
-    if (event.pointerType === 'touch') return
-    if (!themeAllowsLight()) return
-    if (!hasPointer) {
+  function moveLight(x: number, y: number): void {
+    if (!themeAllowsLight() || document.hidden || !Number.isFinite(x) || !Number.isFinite(y)) return
+    if (!hasPointer || strength === 0) {
       hasPointer = true
-      range = readRange()
+      // 首帧前的多个事件只取最后一次；再次进入时避免从另一侧扫过整窗。
+      lightX = x
+      lightY = y
     }
-    pointerX = event.clientX
-    pointerY = event.clientY
+    pointerX = x
+    pointerY = y
     scheduleFrame()
   }
 
+  function onPointerMove(event: PointerEvent): void {
+    if (event.pointerType !== 'touch') moveLight(event.clientX, event.clientY)
+  }
+
   function onPointerOut(event: PointerEvent): void {
-    if (event.relatedTarget !== null) return
+    if (event.pointerType === 'touch' || event.relatedTarget !== null) return
     if (!hasPointer) return
     hasPointer = false
     scheduleFrame()
@@ -392,33 +318,20 @@ export function startLiquidGlassLight(): () => void {
   }
 
   function onScroll(): void {
-    if (!hasPointer) return
     measureDirty = true
-    scheduleFrame()
+    if (hasPointer) scheduleFrame()
   }
 
   function onVisibilityChange(): void {
     if (document.hidden) onHardStop()
   }
 
-  const unsubscribeCursor = subscribeCursor((x, y) => {
-    if (!themeAllowsLight()) return
-    if (!hasPointer) {
-      hasPointer = true
-      range = readRange()
-    }
-    pointerX = x
-    pointerY = y
-    scheduleFrame()
-  })
+  const unsubscribeCursor = subscribeCursor(moveLight)
 
   const mutationObserver =
     typeof MutationObserver === 'function'
       ? new MutationObserver(() => scheduleTargetSync())
       : null
-
-  syncTargets()
-  measureDirty = true
 
   window.addEventListener('pointermove', onPointerMove, { passive: true })
   document.addEventListener('pointerout', onPointerOut, { passive: true })
@@ -436,7 +349,7 @@ export function startLiquidGlassLight(): () => void {
 
   return () => {
     disposed = true
-    if (frameId) window.cancelAnimationFrame(frameId)
+    clearActiveImmediate()
     if (syncTimer !== null) window.clearTimeout(syncTimer)
     resizeObserver?.disconnect()
     mutationObserver?.disconnect()
@@ -448,7 +361,6 @@ export function startLiquidGlassLight(): () => void {
     window.removeEventListener('resize', onViewportChange)
     document.removeEventListener('scroll', onScroll, true)
     document.removeEventListener('visibilitychange', onVisibilityChange)
-    for (const state of targets.values()) clearTarget(state.el)
     targets.clear()
   }
 }

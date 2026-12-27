@@ -1,0 +1,21 @@
+{
+  "name": "@hcmcl/plugin-sdk",
+  "version": "0.1.0-dev1",
+  "private": true,
+  "dependencies": { "@hcmcl/plugin-manifest": "0.1.0-dev1" },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "src/sdk.js"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "license": "GPL-3.0-or-later"
+}

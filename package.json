@@ -1,12 +1,15 @@
 {
   "name": "hunger-cat-minecraft-launcher",
-  "version": "0.8.9",
+  "version": "0.9.0",
+  "workspaces": ["packages/plugin-manifest", "packages/plugin-sdk", "packages/plugin-cli"],
   "description": "HungerCat MineCraft Launcher",
   "main": "./out/main/index.js",
   "author": "Hunger Cat",
   "homepage": "https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher",
   "license": "GPL-3.0-or-later",
   "scripts": {
+    "build:plugins": "npm run build -w @hcmcl/plugin-manifest -w @hcmcl/plugin-sdk -w @hcmcl/plugin-cli",
+    "plugin": "node packages/plugin-cli/dist/cli.js",
     "dev": "tauri dev",
     "tauri": "tauri",
     "dev:tauri": "tauri dev",

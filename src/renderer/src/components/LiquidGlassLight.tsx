@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useApp } from '../store'
 import { startLiquidGlassLight } from '../liquid-glass-light'
 
@@ -8,23 +8,24 @@ const REDUCED_QUERIES = [
   '(prefers-contrast: more)'
 ]
 
-function systemAllowsLight(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true
-  return REDUCED_QUERIES.every((query) => !window.matchMedia(query).matches)
-}
+const supportsGlass = typeof CSS !== 'undefined' && (
+  CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)')
+)
 
 /**
  * 液态玻璃 / 模糊玻璃的鼠标光源。
  *
- * 只在相应主题 + 非极简 + 未关闭动效 + 系统未要求降级时启动；控件样式由
- * index.css 的 mac / frosted 段负责，这里不渲染任何 DOM。
+ * App 按主题挂载。环境光晕与边缘反射共用同一个指针订阅和淡出进度。
  */
-export function LiquidGlassLight(): null {
+export function LiquidGlassLight(): JSX.Element | null {
   const { settings } = useApp()
-  const [systemAllowed, setSystemAllowed] = useState(systemAllowsLight)
+  const glow = useRef<HTMLDivElement>(null)
+  const [systemAllowed, setSystemAllowed] = useState(() => supportsGlass && (
+    typeof window.matchMedia !== 'function' || REDUCED_QUERIES.every((query) => !window.matchMedia(query).matches)
+  ))
 
   useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
+    if (!supportsGlass || typeof window.matchMedia !== 'function') return
     const queries = REDUCED_QUERIES.map((query) => window.matchMedia(query))
     const update = (): void => setSystemAllowed(queries.every((query) => !query.matches))
     update()
@@ -40,13 +41,12 @@ export function LiquidGlassLight(): null {
     }
   }, [])
 
-  const themed = settings.experimental === 'mac' || settings.experimental === 'frosted'
-  const enabled = themed && settings.mode !== 'minimal' && !settings.reducedMotion && systemAllowed
+  const enabled = settings.mode !== 'minimal' && !settings.reducedMotion && systemAllowed
 
   useEffect(() => {
-    if (!enabled) return
-    return startLiquidGlassLight()
+    if (!enabled || !glow.current) return
+    return startLiquidGlassLight(glow.current)
   }, [enabled, settings.experimental])
 
-  return null
+  return enabled ? <div ref={glow} className="cursor-glow lg-cursor-glow" aria-hidden /> : null
 }

@@ -16,10 +16,9 @@ async function test(label, run) {
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
 await test('对话导航仅在 AI 开启且非本地模式时显示', () => {
-  const source = read('src/renderer/src/components/Sidebar.tsx')
-  const navigation = source.slice(source.indexOf('export type PageId'), source.indexOf('export function Sidebar'))
+  const navigation = read('src/renderer/src/builtin-plugins/index.ts')
   const { outputText, reportDiagnostics } = ts.transpileModule(navigation, {
-    fileName: 'Sidebar.tsx', reportDiagnostics: true,
+    fileName: 'index.ts', reportDiagnostics: true,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
   })
   assert.ok(!(reportDiagnostics ?? []).some((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error))
@@ -34,6 +33,7 @@ await test('对话导航仅在 AI 开启且非本地模式时显示', () => {
   assert.ok(!ids({ aiEnabled: true, mode: 'local' }).includes('chat'))
   assert.equal(module.exports.isPageVisible({ mode: 'normal', enableMultiplayer: false, aiEnabled: true }, 'chat'), true)
   assert.equal(module.exports.isPageVisible({ mode: 'normal', enableMultiplayer: false, aiEnabled: false }, 'chat'), false)
+  assert.equal(module.exports.isPageVisible({ mode: 'normal', enableMultiplayer: false, aiEnabled: true }, 'chat', false, new Set(['hcmcl.ai-chat'])), false)
   assert.ok(!ids({ aiEnabled: true, experimental: 'ba' }).includes('ba-recruit'))
   assert.ok(ids({ aiEnabled: true, experimental: 'ba' }, true).includes('ba-recruit'))
   assert.ok(!ids({ aiEnabled: true, experimental: 'tui' }, true).includes('ba-recruit'))
@@ -76,7 +76,7 @@ await test('BA 抽卡解锁标记持久保存并通知导航刷新', () => {
 })
 
 await test('对话路由有 AI 开关兜底并复用既有聊天、取消和重置桥', () => {
-  const router = read('src/renderer/src/pages/router.tsx')
+  const router = read('src/renderer/src/builtin-plugins/routes.tsx')
   assert.match(router, /case 'chat':\s*\/\/[^\n]*\s*if \(!aiEnabled\) return <HomeRoute \/>\s*return <AiChatPage \/>/u)
   const page = read('src/renderer/src/pages/AiChatPage.tsx')
   for (const call of ['window.api.ai.chat(', 'window.api.ai.cancel()', 'window.api.ai.reset()']) assert.ok(page.includes(call), `缺少 ${call}`)

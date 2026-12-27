@@ -4,7 +4,8 @@ import { effectiveNavPosition } from '@shared/settings'
 import { AppProvider, useApp } from './store'
 import { RuntimeProvider, useRuntime } from './runtime'
 import { TitleBar } from './components/TitleBar'
-import { isPageVisible, Sidebar, TopNav, type PageId } from './components/Sidebar'
+import { Sidebar, TopNav, type PageId } from './components/Sidebar'
+import { PluginProvider, usePluginNav } from './plugins/provider'
 import { JavaPrompt } from './components/JavaPrompt'
 import { PlatformBlockedNotice } from './components/PlatformBlockedNotice'
 import { HomepageSession } from './components/HomepageSession'
@@ -33,6 +34,8 @@ function Shell(): JSX.Element {
   const { settings, ready, t, reloadAccounts, reloadSettings, securityAlert, clearSecurityAlert, fileManagerPath, closeFileManager, launcherUpdateNotice, dismissLauncherUpdateNotice, needAgreement, announcements, dismissAnnouncements, navRequest } = useApp()
   const { launchReport, analyzingReport, dismissLaunchReport } = useRuntime()
   const [page, setPage] = useState<PageId>('home')
+  const nav = usePluginNav()
+  const visible = nav.some((item) => item.id === page)
   const [managingId, setManagingId] = useState<string | null>(null)
   const [tokenExpiredError, setTokenExpiredError] = useState<string | null>(null)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
@@ -158,11 +161,11 @@ function Shell(): JSX.Element {
 
   // 页面变为不可见时退回首页（包含本地模式入口、关闭联机 / AI，以及离开 BA 主题）。
   useEffect(() => {
-    if (!isPageVisible(settings, page)) {
+    if (!visible) {
       setManagingId(null)
       setPage('home')
     }
-  }, [settings.mode, settings.experimental, settings.enableMultiplayer, settings.aiEnabled, page])
+  }, [visible, page])
 
   // 实验性 Win10 桌面整块替换外壳（侧栏 / 标题栏 / 玻璃背景），
   // 液态玻璃只是皮肤，外壳保持不变。
@@ -172,6 +175,7 @@ function Shell(): JSX.Element {
   // 「底部横向导航 + 全屏内容」，不受桌面端「导航栏位置」设置影响。
   const mobile = window.api.platform === 'android' || window.api.platform === 'ios'
   const desktop = !mobile && !minimal && settings.experimental === 'win10'
+  const glassLight = settings.experimental === 'mac' || settings.experimental === 'frosted'
   // 与设置页共用生效值，保证导航位置的显示与实际布局一致；移动端强制底部导航。
   const navPosition = mobile ? 'bottom' : effectiveNavPosition(settings)
 
@@ -258,7 +262,7 @@ function Shell(): JSX.Element {
                           />
                         </Suspense>
                       ) : (
-                        renderPage(page, setManagingId, resourcePreset, navigate, settings.enableMultiplayer, settings.aiEnabled)
+                        renderPage(visible ? page : 'home', setManagingId, resourcePreset, navigate, settings.enableMultiplayer, settings.aiEnabled)
                       )}
                     </div>
                   </motion.div>
@@ -285,9 +289,8 @@ function Shell(): JSX.Element {
             )}
 
             <DownloadOrb onNavigate={navigate} />
-            {/* 触摸屏没有指针，光晕只会白耗一次全屏合成。 */}
-            {!mobile && <CursorGlow />}
-            {!mobile && <LiquidGlassLight />}
+            {/* 两种玻璃的光晕与边缘共用一帧、同一个坐标；其它皮肤保留原光晕。 */}
+            {!mobile && (glassLight ? <LiquidGlassLight /> : <CursorGlow />)}
           </>
         )}
 
@@ -559,7 +562,7 @@ export default function App(): JSX.Element {
   return (
     <AppProvider>
       <RuntimeProvider>
-        <Shell />
+        <PluginProvider><Shell /></PluginProvider>
       </RuntimeProvider>
     </AppProvider>
   )

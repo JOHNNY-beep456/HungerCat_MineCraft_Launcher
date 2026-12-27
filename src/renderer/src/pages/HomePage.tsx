@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { InstalledVersion, SystemMemoryInfo, VersionDir } from '@shared/types'
 import type { TFunction } from '../i18n'
@@ -17,7 +17,14 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
   const [installed, setInstalled] = useState<InstalledVersion[]>([])
   const [dirs, setDirs] = useState<VersionDir[]>([])
   const [memory, setMemory] = useState(settings.memoryMb)
-  const [memInfo, setMemInfo] = useState<SystemMemoryInfo | null>(null)
+  const [liveInfo, setLiveInfo] = useState<SystemMemoryInfo | null>(null)
+  const [memMotion, setMemMotion] = useState<'direct' | 'auto' | 'refresh'>('direct')
+  const [drag, setDrag] = useState<{
+    id: number; x: number; width: number; value: number; info: SystemMemoryInfo | null; bar: HTMLDivElement
+  } | null>(null)
+  const [dragging, setDragging] = useState(false)
+  // 从按下到松开沿用同一份采样，期间的轮询结果在松开后一次性生效。
+  const memInfo = drag ? drag.info : liveInfo
   const [pickerOpen, setPickerOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [appVersion, setAppVersion] = useState('')
@@ -31,7 +38,10 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
   const activeDirId = settings.selectedVersionDirId || 'default'
 
   const refreshMemory = (): void => {
-    void window.api.system.memory().then(setMemInfo).catch(() => setMemInfo(null))
+    void window.api.system.memory().catch(() => null).then((info) => {
+      setMemMotion('refresh')
+      setLiveInfo(info && info.total > 0 ? info : null)
+    })
   }
 
   // 已安装版本随「当前版本目录」收敛：切换目录后重新拉取。
@@ -114,8 +124,7 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
   }
 
   useEffect(() => setMemory(settings.memoryMb), [settings.memoryMb])
-
-  // 预留内存不得超过剩余可用内存：内存信息变化时自动收敛
+  // 预留内存不得超过剩余可用内存：内存信息变化时自动收敛。
   useEffect(() => {
     if (!memInfo || memInfo.free < 1024) return
     const cap = Math.floor(memInfo.free / 512) * 512
@@ -153,24 +162,22 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
 
   // 自动内存：占用剩余内存的至多 30%，最少 4096MB（按 512MB 对齐）
   const autoMemory = (): void => {
-    if (!memInfo) return
+    if (!memInfo || memInfo.free < 1024 || drag) return
+    setMemMotion('auto')
     const auto = Math.max(4096, Math.floor((memInfo.free * 0.3) / 512) * 512)
     setMemory(Math.min(auto, memInfo.free))
   }
 
-  /**
-   * 内存条的两段比例（相对物理总内存）。
-   *
-   * 内存信息探测失败时仍要保留调节能力：已用记 0、整条按预留画，
-   * 这样这条「轨道 + 把手」不会因为一次 IPC 失败就整个消失。
-   */
+  // 有采样时整条代表物理内存；探测失败时只画可调范围，兼容已保存的较大预留值。
+  const insufficient = !!memInfo && memInfo.free < 1024
+  const memMax = memInfo ? Math.max(1024, memInfo.free) : Math.max(16384, settings.memoryMb)
+  const span = memInfo ? memInfo.total : memMax - 1024
   const usedPct = memInfo ? pct(memInfo.used, memInfo.total) : 0
-  const reservedPct = memInfo ? pct(memory, memInfo.total) : 100
-
-  /** 预留内存的可调上限（当前可用内存；探测失败时给个保守值让控件仍可用）。 */
-  const memMax = Math.max(1024, memInfo?.free ?? 16384)
-  /** 拖动状态：按下时的指针 X 与当时的预留值。为 null 表示没在拖。 */
-  const memDrag = useRef<{ x: number; value: number } | null>(null)
+  const reservedPct = pct(memInfo ? memory : memory - 1024, span)
+  const barStyle = {
+    '--mem-start': usedPct / 100,
+    '--mem-end': Math.min(100, usedPct + reservedPct) / 100
+  } as CSSProperties
 
   /**
    * 拖动改预留值（只认拖动，不认点击）。
@@ -180,41 +187,59 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
    * 「点哪跳哪」，在只有一条细轨道的控件上很容易误触。
    */
   const onBarPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
-    memDrag.current = { x: e.clientX, value: memory }
-    e.currentTarget.setPointerCapture(e.pointerId)
+    if (insufficient || drag || !e.isPrimary || e.button !== 0) return
+    const bar = e.currentTarget
+    const width = bar.getBoundingClientRect().width
+    if (!width) return
+    bar.setPointerCapture(e.pointerId)
+    setMemMotion('direct')
+    setDrag({ id: e.pointerId, x: e.clientX, width, value: memory, info: memInfo, bar })
   }
 
   const onBarPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
-    const drag = memDrag.current
-    if (!drag) return
-    const width = e.currentTarget.clientWidth
-    if (width <= 0) return
-    const next = drag.value + ((e.clientX - drag.x) / width) * (memMax - 1024)
-    setMemory(Math.min(memMax, Math.max(1024, Math.round(next / 512) * 512)))
+    if (!drag || e.pointerId !== drag.id) return
+    const dx = e.clientX - drag.x
+    if (!dragging && Math.abs(dx) < 2) return
+    setDragging(true)
+    const next = drag.value + (dx / drag.width) * span
+    // 端点直接到达上下限（上限不一定按 512 对齐），中间仍按 512 MB 对齐。
+    setMemory(dx === 0 ? drag.value : next >= memMax ? memMax : Math.max(1024, Math.round(next / 512) * 512))
   }
 
   const onBarPointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
-    if (!memDrag.current) return
-    memDrag.current = null
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+    if (drag?.id !== e.pointerId) return
+    setDrag(null)
+    setDragging(false)
   }
+
+  useEffect(() => {
+    if (!drag) return
+    const cancel = (): void => {
+      setDrag(null)
+      setDragging(false)
+    }
+    window.addEventListener('blur', cancel)
+    return () => {
+      window.removeEventListener('blur', cancel)
+      if (drag.bar.hasPointerCapture(drag.id)) drag.bar.releasePointerCapture(drag.id)
+    }
+  }, [drag])
 
   /** 键盘等价操作：方向键 ±512MB，Shift 加速到 ±2048MB，Home/End 到两端。 */
   const onBarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (insufficient || drag) return
     const step = e.shiftKey ? 2048 : 512
     if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-      e.preventDefault()
       setMemory((v) => Math.max(1024, v - step))
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-      e.preventDefault()
       setMemory((v) => Math.min(memMax, v + step))
     } else if (e.key === 'Home') {
-      e.preventDefault()
       setMemory(1024)
     } else if (e.key === 'End') {
-      e.preventDefault()
       setMemory(memMax)
-    }
+    } else return
+    e.preventDefault()
+    setMemMotion('direct')
   }
 
   const handleLaunch = (): void => {
@@ -356,67 +381,59 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
             </div>
           </div>
 
-          <div>
-            <div className="mb-2 flex items-center justify-between">
+          <div className="mem-allocation">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
               <span className="headline">{t('home.memoryAlloc')}</span>
-              <div className="flex items-center gap-2">
-                <span className="chip">{gb(memory)} GB</span>
+              <div className="ms-auto flex items-center gap-2">
+                <span className="mem-value">{gb(memory)} <span>GB</span></span>
                 {memInfo && (
-                  <Button size="sm" onClick={autoMemory}>
+                  <Button size="sm" disabled={insufficient} onClick={autoMemory}>
                     {t('home.auto')}
                   </Button>
                 )}
               </div>
             </div>
 
-            {/* 内存条：极淡主题色打底=总内存，深主题色=已用，浅主题色=游戏预留。
-                统一走 --fill-primary 而不是直接用 settings.accentColor：GitHub / WinUI 3 /
-                WinUI 2 / 我的世界这几套皮肤**自带主题色**（它们的 --fill-primary 指向自己的
-                品牌色），直接用用户设定的色值会让这条进度条与界面其余蓝色控件脱节。
-
-                这条本身是调节控件，且**只认拖动**：按下时记下起点与当时的预留值，
-                移动时按位移换算增量 —— 而不是原生 range 那种「点哪跳哪」。这样点一下
-                不会误改数值，也不会因为想点把手而把值甩到另一头。
-                把手只是已用段 / 预留段分界的视觉提示（各主题有独立造型），
-                不参与命中测试（pointer-events:none）。 */}
-            <div className="mb-3">
+            {/* 图例与滑块共用主题色。拖动提示借用图例所在行，避免遮住上方的自动按钮。 */}
+            <div className="mem-control" data-dragging={dragging}>
               <div
                 role="slider"
-                tabIndex={0}
-                aria-label={t('home.memReserved', { n: gb(memory) })}
-                aria-valuemin={1024}
-                aria-valuemax={memMax}
+                tabIndex={insufficient ? -1 : 0}
+                aria-disabled={insufficient}
+                aria-label={t('home.memoryAlloc')}
+                aria-valuemin={Math.min(1024, memory)}
+                aria-valuemax={Math.max(memMax, memory)}
                 aria-valuenow={memory}
-                aria-valuetext={`${gb(memory)} GB`}
+                aria-valuetext={t('home.memReserved', { n: gb(memory) })}
+                data-motion={drag ? 'direct' : memMotion}
+                data-pressed={!!drag}
+                style={barStyle}
                 onPointerDown={onBarPointerDown}
                 onPointerMove={onBarPointerMove}
                 onPointerUp={onBarPointerUp}
                 onPointerCancel={onBarPointerUp}
+                onLostPointerCapture={onBarPointerUp}
                 onKeyDown={onBarKeyDown}
-                className="mem-bar relative h-6 cursor-ew-resize select-none touch-none"
+                className="mem-bar select-none"
               >
                 <div className="mem-bar-track" aria-hidden="true">
-                  <div className="mem-bar-used" style={{ width: `${usedPct}%` }} />
-                  <div
-                    className="mem-bar-reserved"
-                    style={{ left: `${usedPct}%`, width: `${reservedPct}%` }}
-                  />
+                  <div className="mem-bar-used" />
+                  <div className="mem-bar-reserved" />
                 </div>
-                <span
-                  className="mem-bar-thumb"
-                  aria-hidden="true"
-                  style={{ left: `${Math.min(99, Math.max(1, usedPct + reservedPct))}%` }}
-                />
+                <span className="mem-bar-thumb" aria-hidden="true" />
+                <span className="mem-tip" aria-hidden="true">{gb(memory)} GB</span>
               </div>
 
-              {memInfo && (
-                <div className="mt-1 flex justify-between text-[11px] opacity-50">
-                  <span>
-                    {t('home.memUsedTotal', { used: gb(memInfo.used), total: gb(memInfo.total) })}
-                  </span>
-                  <span>{t('home.memReserved', { n: gb(memory) })}</span>
-                </div>
-              )}
+              <div className="mem-legend">
+                {memInfo && <span className="mem-used" title={t('home.memUsedTotal', { used: gb(memInfo.used), total: gb(memInfo.total) })}>
+                  {t('home.memUsed', { n: gb(memInfo.used) })}
+                </span>}
+                <span className="mem-reserved">{t('home.memReserved', { n: gb(memory) })}</span>
+                {memInfo && <span className="mem-remaining">
+                  {t('home.memRemaining', { n: gb(Math.max(0, memInfo.free - memory)) })}
+                </span>}
+              </div>
+              {insufficient && <p className="caption">{t('home.memLow')}</p>}
             </div>
           </div>
 
