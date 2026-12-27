@@ -104,6 +104,7 @@
 - NSIS：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.9.0_x64-setup.exe`，17,688,141 字节，SHA-256 `0EBCB09C9FE0673F42551CA416867905B7B18DF77131731CE75FECF27481AED2`。
 - MSI：`src-tauri/target/release/bundle/msi/HungerCat MineCraft Launcher_0.9.0_x64_en-US.msi`，25,456,640 字节，SHA-256 `5EA9D94BEB6F34AE7D9D55A7ABA88EB3D530AD4B75164D1A6287BA0C94ACB7B8`。
 - 两者均通过 `7z t`；NSIS / MSI 完整性分别为 46 / 5 项，0 Low。
+- 解包 NSIS 与 `msiexec /a` 管理提取 MSI 后，主程序 / EasyTier core / cli 的 PE machine 均为 x64。两个包内 EasyTier 哈希相同；主程序大小与版本相同但哈希不同，二进制对比显示 `.rdata` 仅两字节不同，原因未确定，不要记成二进制完全一致。
 
 ## 4. 未完成事项与下一步第一条指令
 

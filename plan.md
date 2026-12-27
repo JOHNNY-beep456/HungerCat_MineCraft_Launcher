@@ -3675,6 +3675,7 @@ CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64�
 - `npm run build:plugins`、`npm run typecheck` 通过；全量 28 个 `scripts/test-*.mjs` 为 **489 通过 / 0 失败**。
 - `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- plugins:: channels_are_exact_and_separated homepage::protocol::`：13 通过 / 0 失败。
 - 本机 Windows x64 NSIS 与 MSI 均构建成功，`7z t` 均通过。NSIS **17,688,141 B**，SHA-256 `0EBCB09C9FE0673F42551CA416867905B7B18DF77131731CE75FECF27481AED2`；MSI **25,456,640 B**，SHA-256 `5EA9D94BEB6F34AE7D9D55A7ABA88EB3D530AD4B75164D1A6287BA0C94ACB7B8`。NSIS / MSI 目录完整性检查分别为 46 / 5 项，均为 0 Low。
+- 从 NSIS 解包及用 `msiexec /a` 管理安装提取 MSI 后，主程序和 EasyTier core / cli 均为 x64；两个包内 EasyTier 文件哈希相同。主程序大小及版本相同，但 NSIS / MSI 版本的 SHA-256 不同，经逐字节对比只有 `.rdata` 区 2 个字节有差异；原因未确定，因此没有声称主程序二进制完全一致。
 - `main` 与 `v0.9.0` tag 已推送，均指向 `42d99d0c0619d1b1948ef8516ca4d4af421bb55a`。GitHub Actions run `52078028891`（[查看运行](https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/actions/runs/52078028891)）正在构建全平台。
 
 **发布状态**：等待 Actions 各架构成功并核对完整 Release 附件；通过后再发布 Draft。Android 本轮不由该 GitHub Actions 工作流构建或上传。
