@@ -377,10 +377,15 @@ fn parse_native(value: &Value) -> Result<(String, String, Option<LoaderSpec>, Ve
     let mc = addon_mc.ok_or("native 清单缺少本地 Minecraft 版本")?;
     Ok((text(value.get("name").or_else(|| value.get("title")), "name")?.unwrap_or_default(), mc, loader, Vec::new(), Vec::new()))
 }
-fn conflict_with_remote(remote: &[RemoteFile], members: &[ArchiveMember]) -> Result<()> {
-    let paths: BTreeSet<String> = remote.iter().filter_map(|file| file.path.as_ref()).map(|path| path.to_ascii_lowercase()).collect();
-    let _overlapped = members.iter().filter_map(|member| member.target_path.as_ref()).filter(|path| paths.contains(&path.to_ascii_lowercase())).count();
-    Ok(())
+
+// 只用完整安装路径匹配模组；暂存层在所有平台都按忽略大小写的键检测冲突，
+// 这里必须保持一致。.jar.filepart、.jar.disabled 等仍是普通覆盖文件。
+pub(super) fn mod_jar_key(path: &str) -> Option<String> {
+    let (folder, _) = path.split_once('/')?;
+    if !folder.eq_ignore_ascii_case("mods") || !Path::new(path).extension()?.eq_ignore_ascii_case("jar") {
+        return None;
+    }
+    Some(path.to_lowercase())
 }
 
 pub(super) fn plan(file: &mut File, source_name: &str, custom_name: Option<&str>) -> Result<FullPackPlan> {
@@ -393,7 +398,6 @@ pub(super) fn plan(file: &mut File, source_name: &str, custom_name: Option<&str>
     let target_id = safe_id(&name, "实例名称")?;
     if mc.len() > VALUE_CAP || mc.chars().any(char::is_control) { return Err("Minecraft 版本字段无效".into()); }
     let (members, _) = archive_members(&mut archive, manifest.index, &manifest.prefix)?;
-    conflict_with_remote(&remote_files, &members)?;
     remote_files.shrink_to_fit();
     let sources = vec![ManifestSource { archive_path: format!("{}{}", manifest.prefix, manifest.name), bytes: bytes.len() as u64, recognized: true }];
     let summary = text(value.get("summary").or_else(|| value.get("description")), "summary")?.unwrap_or_default();

@@ -1,5 +1,8 @@
+import { useEffect, useState } from 'react'
+import { nativeInvoke } from '../../tauri/native-invoke'
+
 /**
- * 自定义壁纸：把主进程读回的 data URL 转成 Blob 对象地址。
+ * 非 Windows 宿主继续把主进程读回的 data URL 转成 Blob 对象地址。
  *
  * 为什么不直接把 data URL 挂到 CSS / <img>：浏览器会把 url(...) 与 src 的值按 URL 解析，
  * 而 Chromium 对解析出的 URL 有长度上限（url::kMaxURLChars ≈ 2MB）。超过上限时该 url()
@@ -11,7 +14,7 @@
  * 因此小图走 fetch 快速路径；大图退回手动 base64 解码（单次线性扫描，实测 7MB 约几十 ms，
  * 仅在换壁纸 / 启动应用壁纸时发生一次，不向事件循环分片以避免复杂度）。
  */
-export async function dataUrlToBlobUrl(dataUrl: string): Promise<string> {
+async function dataUrlToBlobUrl(dataUrl: string): Promise<string> {
   if (!dataUrl) return ''
   try {
     const res = await fetch(dataUrl)
@@ -32,6 +35,75 @@ export async function dataUrlToBlobUrl(dataUrl: string): Promise<string> {
   } catch {
     return ''
   }
+}
+
+const WALLPAPER_MIMES: Record<number, string> = {
+  0x89: 'image/png', 0xff: 'image/jpeg', 0x47: 'image/gif', 0x52: 'image/webp', 0x42: 'image/bmp'
+}
+
+async function loadWallpaper(binary: boolean): Promise<string> {
+  if (!binary) return dataUrlToBlobUrl(await window.api.settings.wallpaperData())
+  // 原生接口只读当前设置；缩小后的 WebP / BMP 可能以 PNG 返回，不能按原文件名推断类型。
+  const result = await nativeInvoke<ArrayBuffer | number[]>('launcher_wallpaper_image')
+  const bytes = result instanceof ArrayBuffer ? result : Uint8Array.from(result).buffer
+  if (!bytes.byteLength) return ''
+  const type = WALLPAPER_MIMES[new Uint8Array(bytes)[0]]
+  return type ? URL.createObjectURL(new Blob([bytes], { type })) : ''
+}
+
+/** 仅保留当前显示副本。窗口跨尺寸档后再读取，连续拖动时合并请求，期间沿用上一张图。 */
+export function useWallpaperUrl(name: string): string {
+  const [image, setImage] = useState<{ name: string; url: string } | null>(null)
+  useEffect(() => {
+    if (!name) {
+      setImage(null)
+      return
+    }
+    const binary = '__TAURI_INTERNALS__' in window && window.api.platform === 'win32'
+    const adaptive = binary && !/\.gif$/i.test(name)
+    let alive = true
+    let current = ''
+    let completed = ''
+    let pending = false
+    let timer: number | undefined
+    const bucket = (n: number): number => Math.ceil((n * window.devicePixelRatio) / 128)
+    const size = (): string => adaptive ? `${bucket(window.innerWidth)}x${bucket(window.innerHeight)}` : 'original'
+    const refresh = (): void => {
+      if (!alive || pending || document.hidden || !window.innerWidth || !window.innerHeight) return
+      const key = size()
+      if (key === completed) return
+      pending = true
+      void loadWallpaper(binary).catch(() => '').then((url) => {
+        pending = false
+        if (!alive || key !== size()) {
+          if (url) URL.revokeObjectURL(url)
+          if (alive) schedule()
+          return
+        }
+        if (!url) return
+        completed = key
+        const previous = current
+        current = url
+        setImage({ name, url })
+        if (previous) URL.revokeObjectURL(previous)
+      })
+    }
+    const schedule = (): void => {
+      window.clearTimeout(timer)
+      if (!document.hidden) timer = window.setTimeout(refresh, 250)
+    }
+    if (adaptive) window.addEventListener('resize', schedule)
+    document.addEventListener('visibilitychange', refresh)
+    refresh()
+    return () => {
+      alive = false
+      window.clearTimeout(timer)
+      if (adaptive) window.removeEventListener('resize', schedule)
+      document.removeEventListener('visibilitychange', refresh)
+      if (current) URL.revokeObjectURL(current)
+    }
+  }, [name])
+  return image?.name === name ? image.url : ''
 }
 
 /**

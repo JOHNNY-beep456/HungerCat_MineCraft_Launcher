@@ -58,6 +58,25 @@ function getCacheVersion(): number {
 
 const keyOf = (target: string, text: string): string => `${target}\u0000${text}`
 
+// 翻页和连续搜索会积累整段资源简介。每张表仅保留最近写入的 512 条历史；
+// 正在显示的文案和在途任务单独保留，避免长列表在淘汰和重新请求之间循环。
+const HISTORY_LIMIT = 512
+const visibleKeys = new Map<number, Set<string>>()
+function trimHistory(): void {
+  if (Math.max(cache.size, settled.size, failedAt.size) <= HISTORY_LIMIT) return
+  const active = new Set(inflight)
+  for (const keys of visibleKeys.values()) for (const key of keys) active.add(key)
+  for (const table of [cache, settled, failedAt]) {
+    let excess = table.size - HISTORY_LIMIT
+    for (const key of table.keys()) {
+      if (excess <= 0) break
+      if (active.has(key)) continue
+      table.delete(key)
+      excess--
+    }
+  }
+}
+
 /**
  * 归一化文本：翻译请求、写入缓存、查表取值三处必须使用同一份文本。
  * 统一去掉首尾空白——否则「带尾随空白的简介」写入缓存用 trim 后的键、
@@ -87,6 +106,21 @@ export function useAutoTranslate(texts: Array<string | undefined>): (text: strin
   // StrictMode 的 setup→cleanup→setup（开发模式）或文案集合变化导致 effect 重跑时，
   // 会把在飞请求的「完成后再渲染」触发一并作废，表现为译文已缓存但界面不刷新。
   const mounted = useRef(true)
+  useEffect(() => {
+    if (!enabled) return
+    const keys = new Set<string>()
+    for (const raw of texts) {
+      const text = norm(raw)
+      if (text && text.length <= 1800) keys.add(keyOf(locale, text))
+    }
+    visibleKeys.set(id, keys)
+    return () => {
+      visibleKeys.delete(id)
+      // 等同一轮提交中的新列表登记完成，再清除不再使用的条目。
+      queueMicrotask(trimHistory)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, locale, signature, id])
   // 卸载即注销：离开页面时呼吸灯立刻回落，而不是停留在上一页的「已翻译」。
   useEffect(() => {
     mounted.current = true
@@ -218,6 +252,7 @@ export function useAutoTranslate(texts: Array<string | undefined>): (text: strin
       })
       .finally(() => {
         for (const s of batch) inflight.delete(keyOf(locale, s))
+        if (!mounted.current || !visibleKeys.has(id)) trimHistory()
         // 递增以触发下一轮：若还有未处理项会被重新收集，处理完则自然停止。
         // 用 mounted ref 而非本次 effect 的闭包变量做守卫，避免 StrictMode 下
         // setup→cleanup→setup 把「继续处理下一批」的触发一并作废。

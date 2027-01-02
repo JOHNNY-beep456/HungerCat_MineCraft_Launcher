@@ -4,7 +4,7 @@
 
 | 项 | 说明 |
 | --- | --- |
-| Node.js | 建议 18+（与 Electron 33 匹配） |
+| Node.js | 主项目使用 26.15.1，版本由根 `package.json` 的 `engines.node` 指定 |
 | npm | 随 Node 安装 |
 | Rust 工具链 | **仅**编译原生下载内核时需要（`npm run native:build`） |
 | PHP | **仅**本地调试 `server/` 时需要 |

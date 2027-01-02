@@ -2,6 +2,7 @@ import {
   forwardRef,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -11,7 +12,6 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
-import { marked } from 'marked'
 import defaultAvatar from '../assets/stevE.jpg'
 import aronaChibi from '../assets/ba/arona-chibi.webp'
 import aronaBack from '../assets/ba/arona-back.webp'
@@ -1096,7 +1096,19 @@ export function Markdown({
   breaks?: boolean
 }): JSX.Element {
   const src = (text ?? '').trim()
-  const html = htmlProp ?? (src ? sanitizeHtml(marked.parse(src, { breaks }) as string) : '')
+  const needsParser = htmlProp == null && !!src
+  const [parser, setParser] = useState<typeof import('marked').marked | null>(null)
+  useEffect(() => {
+    if (!needsParser || parser) return
+    let alive = true
+    void import('marked').then(({ marked }) => {
+      if (alive) setParser(() => marked)
+    }).catch((error) => console.warn('Markdown 解析器加载失败，保留纯文本', error))
+    return () => { alive = false }
+  }, [needsParser, parser])
+  const html = useMemo(() => htmlProp ?? (src && parser
+    ? sanitizeHtml(parser.parse(src, { breaks, async: false })) : ''), [htmlProp, src, parser, breaks])
+  if (needsParser && !parser) return <div className={`selectable whitespace-pre-wrap break-words ${className}`}>{src}</div>
   if (!html) return <>{fallback ?? null}</>
   return (
     <div

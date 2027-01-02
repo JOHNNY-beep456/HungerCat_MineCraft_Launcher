@@ -34,6 +34,15 @@ export default defineConfig({
   build: {
     outDir: resolve('out/tauri'),
     emptyOutDir: true,
+    // 一个语言一个本地文件，避免首次切换时逐个请求十几个分片。
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const locale = /\/i18n\/locales\/([^/]+)\/(?!meta\.json$)[^/]+\.json$/.exec(id)?.[1]
+          if (locale) return `locale-${locale}`
+        }
+      }
+    },
     target: 'es2021'
   }
 })

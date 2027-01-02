@@ -213,6 +213,8 @@ export interface DownloadProgress {
   percent: number
   /** 实时下载速度（字节/秒），主进程按两次进度回调计算。 */
   speed?: number
+  /** 失败终态携带可展示的原始原因；仅有 phase=done 不代表任务成功。 */
+  error?: string
 }
 
 /**
@@ -547,13 +549,9 @@ export interface LauncherSettings {
    */
   curseforgeApiKey: string
   /**
-   * **社区资源来源**策略（模组 / 资源包 / 光影的搜索与元数据）。
-   *
-   * 与图「社区资源 / 来源」一致的三选项，镜像侧指 **MC百科**（提供中文名等中文元数据）
-   * 与 **BMCLAPI**（对可镜像的文件做加速，如有）：
-   *   - `mirror-first`   尽量使用镜像源（可能缺少刚刚更新的版本）
-   *   - `auto`           仅在官方源加载缓慢时改用镜像源（默认）
-   *   - `official-first` 尽量使用官方源（不查询 MC百科，因此不显示中文名）
+   * Modrinth / CurseForge 文件下载策略，独立于游戏本体和版本列表。
+   * mirror-first 优先 MCIM，auto 原地址失败后尝试 MCIM，official-first 不追加镜像。
+   * 官方元数据查询与整合包清单自行声明的地址不受影响。
    */
   communitySource: 'mirror-first' | 'auto' | 'official-first'
   /**

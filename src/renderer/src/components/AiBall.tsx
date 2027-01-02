@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AiToolRequest, LauncherSettings } from '@shared/types'
-import { createTranslator, isLocale, type TFunction } from '../i18n'
+import { createTranslator, isLocale, prepareLocale, type TFunction } from '../i18n'
 import { Button, Icon } from './ui'
 import { createAiVoiceRecorder, isTauriVoiceDesktop, watchAiVoiceEnabled, type AiVoiceOptions } from './ai-voice-toggle'
 
@@ -54,6 +54,7 @@ export function AiBall(): JSX.Element {
     let alive = true
     void (async () => {
       const s = await window.api.settings.get()
+      await prepareLocale(s.language)
       if (!alive) return
       setSettings(s)
       tRef.current = createTranslator(isLocale(s.language) ? s.language : 'zh-CN')

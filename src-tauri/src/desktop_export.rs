@@ -247,7 +247,7 @@ pub(super) async fn export_download(app: &AppHandle, window: &WebviewWindow, arg
             let progress_app = app.clone(); let progress_id = id.clone(); let progress_title = title.clone(); let progress_locale = locale.clone(); let progress_counters = counters.clone();
             let progress: Arc<dyn Fn(u64, u64) + Send + Sync> = Arc::new(move |bytes, total| { if let Ok(mut value) = progress_counters.lock() { *value = (bytes, total); } with_language(&progress_locale, || emit_progress(&progress_app, &progress_id, &progress_title, bytes, total, false, false)); });
             // 不 select/abort 写 worker；IPC drop 只发 cancel，grant 与暂存 inode 由本任务持有到真实关闭。
-            let bytes = crate::catalog::write_export_download(bound, file, cancel.clone(), progress).await?;
+            let bytes = crate::catalog::write_export_download(bound, file, cancel.clone(), progress, crate::catalog::CommunitySource::from_settings(&settings)).await?;
             let mut prepared = stage.take().unwrap(); let commit_state = state.clone(); let commit_id = id.clone(); let commit_cancel = cancel.clone();
             let published = super::blocking(&locale, move || {
                 let result = (|| { let mut slot = commit_state.0.lock().map_err(|_| denied())?; commit_cancel.check()?; slot.lifecycle.commit(&commit_id, epoch).map_err(state_error)?; prepared.publish(bytes) })();

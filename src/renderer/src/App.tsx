@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { effectiveNavPosition } from '@shared/settings'
 import { AppProvider, useApp } from './store'
@@ -17,18 +17,19 @@ import { ModpackImportDialog } from './components/ModpackImportDialog'
 import { SecurityBlockedOverlay } from './components/SecurityBlockedOverlay'
 import { SecurityEngineNotice } from './components/SecurityEngineNotice'
 import { CursorGlow } from './components/CursorGlow'
-import { LiquidGlassLight } from './components/LiquidGlassLight'
-import { TerminalDock } from './components/TerminalDock'
-import { CommandConsole } from './components/CommandConsole'
-import { BaThemeDecor } from './components/BaThemeDecor'
-import { DownloadOrb } from './components/DownloadOrb'
+import { DownloadOrb, ModpackImportFailures } from './components/DownloadOrb'
 import { MultiplayerSession } from './components/MultiplayerSession'
 import { AiToolPrompt } from './components/AiToolPrompt'
-import { Win10Desktop } from './components/Win10Desktop'
-import { FileManager } from './components/FileManager'
 import { Button, Icon, Markdown, ProgressBar } from './components/ui'
-import { renderPage, LazyInstanceManagePage, PageFallback, type ResourcePreset } from './pages/router'
+import { renderPage, LazyFileManager, LazyInstanceManagePage, PageFallback, type ResourcePreset } from './pages/router'
 import { markBootReady } from './startup'
+
+// 主题和工具只在对应入口首次出现时加载；局部等待不能卸载首页、下载监听或安全提示。
+const Win10Desktop = lazy(() => import('./components/Win10Desktop').then((m) => ({ default: m.Win10Desktop })))
+const TerminalDock = lazy(() => import('./components/TerminalDock').then((m) => ({ default: m.TerminalDock })))
+const CommandConsole = lazy(() => import('./components/CommandConsole').then((m) => ({ default: m.CommandConsole })))
+const BaThemeDecor = lazy(() => import('./components/BaThemeDecor').then((m) => ({ default: m.BaThemeDecor })))
+const LiquidGlassLight = lazy(() => import('./components/LiquidGlassLight').then((m) => ({ default: m.LiquidGlassLight })))
 
 function Shell(): JSX.Element {
   const { settings, ready, t, reloadAccounts, reloadSettings, securityAlert, clearSecurityAlert, fileManagerPath, closeFileManager, launcherUpdateNotice, dismissLauncherUpdateNotice, needAgreement, announcements, dismissAnnouncements, navRequest } = useApp()
@@ -176,6 +177,8 @@ function Shell(): JSX.Element {
   const mobile = window.api.platform === 'android' || window.api.platform === 'ios'
   const desktop = !mobile && !minimal && settings.experimental === 'win10'
   const glassLight = settings.experimental === 'mac' || settings.experimental === 'frosted'
+  // 其余皮肤在样式表中禁用光晕，同时跳过指针监听和帧回调。
+  const showGlow = glassLight || settings.experimental === 'off' || settings.experimental === 'mica'
   // 与设置页共用生效值，保证导航位置的显示与实际布局一致；移动端强制底部导航。
   const navPosition = mobile ? 'bottom' : effectiveNavPosition(settings)
 
@@ -211,12 +214,14 @@ function Shell(): JSX.Element {
       <div className="fixed inset-0">
         <HomepageSession />
         {desktop ? (
-          <Win10Desktop />
+          <Suspense fallback={<PageFallback />}><Win10Desktop /></Suspense>
         ) : (
           <>
             {/* 两种玻璃共用背景，材质差异由主题 CSS 表达。 */}
             <div className="app-background" aria-hidden>
-              {!minimal && settings.experimental === 'ba' && <BaThemeDecor home={page === 'home'} />}
+              {!minimal && settings.experimental === 'ba' && (
+                <Suspense fallback={null}><BaThemeDecor home={page === 'home'} /></Suspense>
+              )}
             </div>
 
             {/* 自定义标题栏只在桌面渲染：移动端用系统状态栏，不提供最小化 / 关闭等窗口操作。 */}
@@ -279,21 +284,26 @@ function Shell(): JSX.Element {
 
               {/* TUI 主题窗口底部的可点击提示符：点它进入纯命令行模式。 */}
               {!mobile && !minimal && settings.experimental === 'tui' && (
-                <TerminalDock onOpenConsole={() => setCommandConsoleOpen(true)} />
+                <Suspense fallback={null}><TerminalDock onOpenConsole={() => setCommandConsoleOpen(true)} /></Suspense>
               )}
             </div>
 
             {/* 纯命令行模式：覆盖标题栏以下的内容区，`gui` 退出回正常的 TUI 界面。 */}
             {commandConsoleOpen && !mobile && !minimal && settings.experimental === 'tui' && (
-              <CommandConsole onExit={() => setCommandConsoleOpen(false)} onNavigate={navigate} />
+              <Suspense fallback={null}>
+                <CommandConsole onExit={() => setCommandConsoleOpen(false)} onNavigate={navigate} />
+              </Suspense>
             )}
 
             <DownloadOrb onNavigate={navigate} />
             {/* 两种玻璃的光晕与边缘共用一帧、同一个坐标；其它皮肤保留原光晕。 */}
-            {!mobile && (glassLight ? <LiquidGlassLight /> : <CursorGlow />)}
+            {!mobile && !minimal && !settings.reducedMotion && showGlow && (
+              <Suspense fallback={null}>{glassLight ? <LiquidGlassLight /> : <CursorGlow />}</Suspense>
+            )}
           </>
         )}
 
+        <ModpackImportFailures />
         {/* 主页安全检测未使用原生（Rust）内核时的顶部非侵入式提示（非桌面模式下才显示） */}
         {!desktop && <SecurityEngineNotice />}
 
@@ -315,7 +325,9 @@ function Shell(): JSX.Element {
                 exit={{ scale: 0.97, opacity: 0, y: 10 }}
                 transition={{ type: 'spring', bounce: 0.14, duration: 0.4 }}
               >
-                <FileManager initialPath={fileManagerPath} onClose={closeFileManager} />
+                <Suspense fallback={<PageFallback />}>
+                  <LazyFileManager initialPath={fileManagerPath} onClose={closeFileManager} />
+                </Suspense>
               </motion.div>
             </motion.div>
           )}

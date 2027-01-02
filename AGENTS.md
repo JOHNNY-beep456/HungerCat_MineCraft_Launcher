@@ -12,7 +12,7 @@
 | 技术栈 | 主产品为 Tauri v2 + Rust + React/TypeScript；**Electron 版已归档到 `HCMCL_old/`（2026-11-14），不再随根构建**，仅作对照；Lite 为独立产品 |
 | 样式 | **单文件** `src/renderer/src/index.css`（8000+ 行）+ Tailwind 工具类；皮肤靠 `[data-skin]` 切换 |
 | 服务端 | PHP，位于 `server/`，**gitignore，不入库**，手动部署 |
-| 当前版本 | 以 `package.json` 为准；当前 `0.9.0`（Android versionCode 10020），批次进度及验证时间点见 `plan.md` 第 43–116 节 |
+| 当前版本 | 以 `package.json` 为准；当前 `0.9.1`（Android versionCode 10070），批次进度及验证时间点见 `plan.md` 第 43–122 节 |
 | 社区版 | HCMCL CE 在独立仓库 `JOHNNY-beep456/HCMCL-CE`；本地 `HCMCL CE/` 是独立 Git 仓库，父仓库 `.gitignore` 已排除，禁止在父仓库内提交其文件；CE 已合并进原服务端（`server/ce/` 模块、`server/pages/` 页面、`api.php` 的 `/api/v1`、`data.json` 的 `ce` 字段、`server/admin/` 审核标签） |
 
 ```bash
@@ -71,6 +71,8 @@ node scripts/fix-artifact-integrity.mjs --check   # 只检查，有 Low 则退�
 
 ## 3. 构建与发布
 
+- 主项目的 Node.js 版本由根 `package.json` 的 `engines.node` 指定，`build-tauri.yml` 各平台用 `node-version-file: package.json` 读取。构建前用 `node -v` 核对本机版本，npm 默认只对版本不符发出警告。`@types/node` 独立发布，升级时核对同主版本可用的类型包，同步根项目、`packages/plugin-cli` 和锁文件。
+- npm 12 在 `npm ci` 时可能拒绝锁文件中与当前注册表不同源的旧镜像地址（`EALLOWREMOTE`）。更新锁文件时可用 `--omit-lockfile-registry-resolved`，保留 `integrity` 和本地工作区链接；用干净目录执行 `npm ci` 及前端构建验证。已有 `node_modules` 时增量安装可能不会触发这个问题。
 - **Windows 构建 / 测试的两道坎**（2026-11-14 定位，2026-11-22 再次确认后者仍在）：
   - ~~`LINK : fatal error LNK1181: 无法打开输入文件“combase.lib”`~~ —— **0.8.2 已从根上修掉**：
     根因不是 SDK 缺文件，而是 `src-tauri/src/lyrics/native.rs` 自己写了
@@ -627,7 +629,7 @@ TUI 界面，另有 `page` / `versions` / `launch` / `clear`。命令行下的�
   再由 `confirm_redirect` 弹原生对话框问用户；同意的主机记进 `REDIRECT_APPROVED`，本次运行只问一次。
   对话框需要主进程句柄（`catalog::init`，在 `lib.rs` 的桌面 setup 里登记）；没有句柄时（移动端、测试）
   按「未确认」处理，即与旧版相同的报错。连续重定向上限 `MAX_REDIRECTS = 5`。
-  两处下载入口都接了：`download_temp`（模组安装）与 `write_export_download`（导出、整合包、资源更新）。
+  `write_export_download` 负责安装、导出、CurseForge 大文件与资源更新；CurseForge 小成员走 `read_small_pack_member`，共用 `export_to` 的官方绑定和换源逻辑。Modrinth 整合包成员走 `modpack/network.rs`，保留逐跳公网 DNS 检查和 Modrinth / MCIM 重定向确认。
 - **外壳是 `fixed inset-0`，不要改回 `relative h-full`**：外壳的定位基准必须是视口。
   用 `h-full` 时它依赖「祖先高度链」，一旦 `#root` 或其上游多出顶部间距（实测 151 px，
   来源与本机 Chromium 离线渲染不符，只在真实 WebView2 上出现），外壳会整体下移而高度仍按
@@ -934,6 +936,34 @@ Actions 产物（`hcmcl-store-upload`）交付。完整流程见 [`docs/store-su
 - 保持 `sandbox="allow-scripts"`、每帧独立票据、单次文档加载、WebView2 两级导航检查与 `MessageChannel`。插件只能通过 `plugins/capabilities.ts` 的白名单使用业务能力。插件清单和私有 JSON 不走 `resolveBackendValue`，否则用户字符串可能被当成三语提示截断。
 - 开发说明见 [插件开发](docs/plugin-development.md)。修改后运行 `npm run build:plugins`、`npm run typecheck`、`node scripts/test-i18n.mjs`、`cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- plugins:: channels_are_exact_and_separated homepage::protocol::`。`sdk.js` 由 Rust `include_str!` 注入，改动后需重新编译主程序。
 
+### 4.22 整合包备用地址与社区资源来源（0.9.1-dev1）
+
+- Modrinth `.mrpack` 的 `files[].downloads` 是同一份经 `fileSize` / SHA 摘要验证的候选列表。绑定 Modrinth 官方版本元数据后，保留清单列出的 ForgeCDN / Modrinth 地址。改名目标继续取清单 `path`，每个候选都按同一组清单与官方摘要校验。
+- `settings.communitySource` 在「设置 → 下载」选择 `mirror-first` / `auto` / `official-first`，用于 Modrinth / CurseForge 文件 CDN 候选；API 元数据、MC 游戏文件和版本清单来源保持各自设置。MCIM 映射限于标准 HTTPS 的已知 CDN 路径，API、查询参数和带凭据的 URL 不参与映射；其文件端点会重定向，继续走既有重定向确认。
+- 单次传输失败时关闭本次 writer 的通道并等它退出。直接 `cancel.stop()` 会取消整次导入，导致备用地址失效且网络错误显示为「下载已取消」。用户明确取消仍要终止后续请求。
+- 回归测试：`catalog/community.rs` 覆盖候选顺序、URL 编码和镜像范围；`modpack/remote.rs` 的 `renamed_member_retries_short_and_corrupt_sources_before_writing` 用回环 HTTP 验证长度不足、内容错误后换源，最终写入中文目标名。完整外网下载另行验证。
+
+### 4.23 整合包内的模组 JAR（0.9.1-dev2）
+
+- 同目标 JAR 已在覆盖层时，原流程仍先下载再覆盖；下载失败会让包内已有文件的导入中断。`modpack/remote.rs::prepare` 从已验证清单前缀内的 `Overrides` / `ClientOverrides` 建索引，只跳过 `plan::mod_jar_key` 命中的完整 `mods/…/*.jar` 目标（含 `mods/` 直属文件）。所有平台都沿用暂存路径的大小写折叠规则。同名异目录、`.jar.filepart`、`.jar.disabled` 和服务端覆盖文件均不能替代远程 JAR。
+- CurseForge 明确给出完整目标时仍校验项目与文件 ID；仅有 ID 或裸文件名时需通过官方元数据确定目录与文件名，再判断是否跳过文件下载。不要用文件名猜目录。
+- 不要从 `FullPackPlan` 删除跳过的清单项。`materialize::apply` 会重新解析原授权文件并比对计划，先写 `overrides` 再写 `client-overrides`。本地覆盖内容可与被覆盖的远程版本不同；MCBBS 无地址本地项仍校验声明的大小和摘要。ZIP CRC 错误应中止并清理未发布暂存。回归见 `modpack/import/tests.rs`。
+
+### 4.24 小文件下载（0.9.1-dev2 同版本重打）
+
+- 安装原版时，逐个对象从根目录检查两条路径，会让数百个小文件在发出请求前就花大量时间查文件属性。`downloads.rs::asset_tasks` 只在本次生成计划时复用公共目录检查结果。即使目录缺失也要检查每个名称；读缓存、创建临时文件、提交和旧版资源映射时仍要复核完整路径。`finalize_download` 必须等写入、同步、磁盘摘要和替换真正结束。
+- 整合包曾为每个成员单独建客户端和磁盘暂存，导致同一 CDN 的小文件串行等待。`remote::prepare` 最多并发 4 个元数据查询，仍按清单顺序判定冲突和总量。`Session::apply_all` 受下载并发设置和 8 个传输的上限约束；仅已知大小且不超过 1 MiB 的成员可在内存暂存，大文件与未知大小成员共用一个磁盘槽。小成员不可清理该槽，否则会删除另一个任务的文件。写入仍由实例 `Stage` 串行执行。
+- 整合包进度按成员保存当前字节数；备用源重试时替换该成员读数，不能把失败候选的字节重复计入。回调至少间隔 100ms 汇报一次，速度按采样窗口计算；字节读数回退时不产生负速度，过短的完成窗口报告 0，全部完成后总字节数收敛到实际接收量。
+- 导入 `phase=done` 只代表任务结束；失败终态必须包含原始错误。App 根 Shell 上的 `ModpackImportFailures` 跨实例页和 Win10 外壳保留最多 3 条整合包失败原因直到用户关闭；实例页失败终态显示可选择的错误文本，不继续显示 Spinner。不要只依赖当前路由的局部 catch。
+- `network::ClientPool` 仅在一次会话中复用；每次请求和重定向仍要重新解析并验证全部 IP，只复用来源和已验证地址列表均相同的客户端。批内失败时停止派发、等待所有在途任务收尾、保留首个错误；用户取消要能打断网络等待。回归：`cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- downloads:: modpack::remote:: modpack::network:: catalog::tests:: --test-threads=1`。
+
+### 4.25 大型整合包成员分段下载（0.9.1-dev2）
+
+- Modrinth / 社区来源的成员有声明大小且在 2–256 MiB 时，`modpack/network/ranges.rs` 按 1 MiB Range 拉取；每个 Range 仍通过 `network::open_response` 做逐跳 DNS / IP / HTTPS / 重定向检查。发送 `Accept-Encoding: identity`，严格核对 206、`Content-Range`、声明长度和实际长度；最后仍由 `remote::verify_payload` 核对清单全部摘要与目标大小。
+- 仅首个 Range 被服务器忽略或拒绝且暂存尚未写入时允许退回整文件下载。分段各自最多尝试 5 次；同一候选已验证 206 响应头、正文中途断流时只补齐缺失尾部。分段按序写入，切换候选前清理整个暂存。Range 单独用 HTTP/1.1 连接池，避免一条慢连接阻塞所有分段。
+- Range 的并发受会话共享信号量限制，容量为 `min(downloadConnections, concurrency(settings), 8)`，其中 `concurrency` 已考虑下载加速档位；小成员、整文件和各个 Range 都要持有传输许可，避免大型文件分段叠加到整包并发上限之外。共享磁盘暂存仍最多一个在途。
+- `modpack::network::ranges` 回归覆盖重试、顺序与尾块、Range 不匹配、无 Range 回退和取消。没有桌面句柄时禁止自动批准备用镜像跳转，且错误须保留首个与最后一个候选原因；指定 Yancheng 附件的公网全量导入结果、29 项大小与摘要复核及环境边界记录在 `plan.md` §120。
+
 ## 5. 主进程 / Electron 陷阱（代码已归档至 `HCMCL_old/`，仅供对照）
 
 ### 5.1 `settings.set()` 必须补回派生字段
@@ -1186,6 +1216,19 @@ Tauri / SDL 已有部分隔离原生场景记录，只能证明对应平台与�
 - Java 自动安装（`java:install`）只写数据根：安装根是数据根下的 `java/`（便携版 `exe/HCMCL/java`，普通版 `AppData/<app>/java`），**不依赖当前游戏目录**；因此 `lib.rs` 在 `operation_game_dir` 之前就分派该 channel，弹窗点下即失败的多是元数据阶段。`javaRootAbs` 与 `portable` / `gameDirAbs` 一样是只读派生物，禁止从 `settings:set` 写入或落盘；改数据根会连带改变它，写断言时别把它当成持久化字段。检测侧 `runtime::java_scan_roots` 先扫数据根 `java/` 再扫各游戏目录 `java/`（兼容旧的 `<gameDir>/java` 安装）。下载链路的约束：**不设全局总超时**（只有单候选 `PACKAGE_ATTEMPT_SECS` + 分块停滞超时），官方失败后才按 `JAVA_MIRROR_PREFIXES` 前缀走镜像，镜像只加速、完整性仍以 Adoptium 官方 SHA-256 与大小为准，不能为了「能下」放宽摘要校验或扩大重定向域白名单。元数据与归档缓存都在数据根 `.hcmcl-cache/java/`：元数据接口不可达时回退上次成功缓存，归档校验通过即复用。错误必须带阶段前缀（元数据 / 下载 / 校验 / 解压 / 探测 / 发布 / 保存），否则前端只把它写进启动日志，用户看到的仍是「任务一闪而过」。32 位 Windows 走 Temurin x86（`target_platform` 的 `x86` 分支与 `binary.rs` 的 PE `0x14c`），是否有对应主版本以 Adoptium 元数据为准。
 
 ---
+
+### Windows WebView2 空闲内存目标（0.9.1-dev2，2026-12-27）
+
+- `hardware_accel::init()` 的 `on_webview_ready` 只对 `main` 主窗口调用 WebView2 `ICoreWebView2_19::SetMemoryUsageTargetLevel(LOW)`；best effort，不更改 `hardwareAcceleration`，不影响其它标签窗口的创建策略。
+- 这是运行时的内存目标请求，不是上限保证。Windows x64 发布构建、默认启用 GPU、隔离 WebView2 数据目录的观测中，启动头 15 秒私有工作集约 134–135 MiB；首页打开后 35–300 秒进程树（启动器 + 全部 WebView2 子进程）观测值最高约 83.4 MB。只据此记录本机空闲样本，不外推其它 WebView2 Runtime、设备或启动峰值。
+- Windows 真机窗口截图中公告弹窗、导航和首页可见；没有用 `--disable-gpu`。需要复测时复用临时便携目录和真实发布 exe，并按 PID 父子关系汇总 `WorkingSetPrivate`，不要只读取主进程。
+
+### 主窗口内存与可见性（0.9.1-dev3，2026-12-28）
+
+- 首页与简中兜底词典同步加载。`prepareLocale` 合并同语言的并发请求，主窗口、迷你窗和 AI 悬浮球须等词典就绪后再应用语言。主题、模型和文件管理器各有局部 `Suspense`，避免加载时卸载首页和业务监听。翻译历史清理要跳过当前页面和在途请求，避免长列表反复翻译。
+- Windows 壁纸通过无参 `launcher_wallpaper_image` 返回二进制，只允许当前可信主文档读取已选的私有文件。保留 `DocumentAccess`、目录身份验证、单解码许可和生命周期门禁。Rust 取窗口物理尺寸，前端按 `devicePixelRatio` 换算，两端均按 128 px 向上分档。设置预览复用背景 Blob，换档、卸载与迟到响应都要释放旧 URL。其他平台继续用 `wallpaperData()`。
+- Windows 隐藏原生窗口后，WebView2 仍可能报告 `document.hidden === false`。`hardware_accel::sync_main_visibility` 在 UI 线程按主 HWND 当前可见性和最小化状态设置 Controller `IsVisible`。失焦不代表隐藏；新增显示、隐藏入口要覆盖恢复路径，不能暂停整个 WebView。`useAdaptivePolling` 只用于界面读取，恢复时立即刷新，应用异步结果前检查 `current()`。下载、启动、联机与消息订阅保持运行。
+- 回归：`node scripts/test-tauri-progress.mjs` 覆盖轮询代次与 Blob 释放；`cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- wallpaper:: hardware_accel:: desktop_shell:: document_access:: --test-threads=1`。实机按同一时间点比较完整进程树私有工作集；测试条件与结果见 `plan.md` §121。
 
 ## HCMCL CLI（npm 包 hcmcl-cli，纯 TUI）
 

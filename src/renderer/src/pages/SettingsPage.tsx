@@ -20,7 +20,7 @@ import { UpdateSection } from './settings/UpdateSection'
  *   · 模式 / 外观 → 拆成「通用」（配色、背景、导航栏、运行模式、服务器状态、
  *     关闭行为等）与「语言」（界面语言 + 自动翻译）；
  *   · Java 运行时 → 并入「游戏」板块末尾；
- *   · 社区资源 → 撤销（下层的 communitySource / modTitleStyle 字段保留）；
+ *   · 社区资源下载源 → 下载（modTitleStyle 只保留数据）；
  *   · 公告 + 更新 → 合并为「公告 & 更新」。
  */
 

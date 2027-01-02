@@ -8,7 +8,7 @@ use super::{
     access::leaf,
     install_stage::Stage,
     parser::open_validated,
-    plan::{plan, ApplyPhase, ArchivePhase, DeclaredHash, EnvironmentStatus, FullPackPlan, SourceFormat},
+    plan::{mod_jar_key, plan, ApplyPhase, ArchivePhase, DeclaredHash, EnvironmentStatus, FullPackPlan, SourceFormat},
     Result,
 };
 use crate::downloads::Cancel;
@@ -163,12 +163,14 @@ fn local_checks(expected: &FullPackPlan, phase: &ApplyPhase, cancel: &Cancel) ->
     if expected.remote_files.len() > MAX_PHASE_FILES { return Err("MCBBS 本地声明数量超过预算".into()); }
     let mut overrides = BTreeMap::new();
     let mut clients = BTreeMap::new();
+    // 无下载地址的 MCBBS 本地项仍按清单校验；模组目标和下载准备阶段共用同一匹配规则。
+    let key = |path: &str| mod_jar_key(path).unwrap_or_else(|| path.to_owned());
     for member in &expected.members {
         cancel.check()?;
         if let Some(path) = &member.target_path {
             match member.phase {
-                ArchivePhase::Overrides => { overrides.insert(path.as_str(), member); },
-                ArchivePhase::ClientOverrides => { clients.insert(path.as_str(), member); },
+                ArchivePhase::Overrides => { overrides.insert(key(path), member); },
+                ArchivePhase::ClientOverrides => { clients.insert(key(path), member); },
                 _ => {},
             }
         }
@@ -180,8 +182,8 @@ fn local_checks(expected: &FullPackPlan, phase: &ApplyPhase, cancel: &Cancel) ->
             || file.file_type.as_deref().is_some_and(|kind| kind.eq_ignore_ascii_case("curse")) {
             continue;
         }
-        let path = file.path.as_deref().ok_or("MCBBS 本地成员缺少相对路径")?;
-        let member = overrides.get(path).or_else(|| clients.get(path)).ok_or("MCBBS 本地成员缺少同名覆盖文件")?;
+        let path = key(file.path.as_deref().ok_or("MCBBS 本地成员缺少相对路径")?);
+        let member = overrides.get(&path).or_else(|| clients.get(&path)).ok_or("MCBBS 本地成员缺少同名覆盖文件")?;
         let hashes = local_hashes(&file.hashes)?;
         if member.size > MAX_PHASE_FILE || file.size.is_some_and(|size| size != member.size) {
             return Err("MCBBS 本地成员大小与声明不一致或超过预算".into());

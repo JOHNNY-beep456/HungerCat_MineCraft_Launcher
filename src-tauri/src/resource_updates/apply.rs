@@ -161,7 +161,7 @@ async fn run(app: &AppHandle, request: ApplyRequest, root: PathBuf, cancel: Arc<
         let output = stage_work(app, move || owner_lock(&take_owner)?.stage()?.take_file(index)).await?;
         let progress_app = app.clone(); let progress_task = task.to_owned(); let title = prepared.requested.title.clone(); let previous = completed;
         let progress = Arc::new(move |bytes, _| emit(&progress_app, &progress_task, &title, "download", previous + bytes, total, false));
-        let received = catalog::write_export_download(file.download.clone(), output, job_cancel.clone(), progress).await?;
+        let received = catalog::write_export_download(file.download.clone(), output, job_cancel.clone(), progress, catalog::CommunitySource::from_settings(&settings)).await?;
         completed = completed.checked_add(received).ok_or("更新下载字节总数溢出")?;
         let seal_owner = owner.clone(); let seal_cancel = cancel.clone();
         stage_work(app, move || owner_lock(&seal_owner)?.stage()?.seal(index, &seal_cancel)).await?;

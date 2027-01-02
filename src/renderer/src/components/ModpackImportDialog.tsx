@@ -37,7 +37,11 @@ export function ModpackImportDialog(): JSX.Element {
 
   // 每次接到新的待导入整合包：清空上一轮状态，并拉一次已安装列表（用于重名判断与默认名）。
   useEffect(() => {
-    if (!modpackPending) return
+    if (!modpackPending) {
+      // 弹窗宿主常驻，关闭后不要继续持有跨目录的全部实例快照。
+      setInstalled((previous) => previous.length ? [] : previous)
+      return
+    }
     setError('')
     setDone('')
     // 更新安装时沿用原实例所在目录；默认名追加新版本号，避免覆盖旧实例。

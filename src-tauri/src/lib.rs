@@ -519,6 +519,17 @@ async fn launcher_start_titlebar_drag(app: tauri::AppHandle, window: tauri::Webv
     }
 }
 
+// 二进制结果不经过通用 JSON 桥，仍经过 DocumentAccess、主窗口来源及存储就绪检查。
+#[tauri::command]
+async fn launcher_wallpaper_image(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<tauri::ipc::Response, String> {
+    trusted_main(&window)?;
+    wait_for_storage(&app).await?;
+    #[cfg(windows)]
+    { wallpaper::display_bytes(&app, &window).await.map(tauri::ipc::Response::new) }
+    #[cfg(not(windows))]
+    { Err("当前平台不支持直接读取壁纸图像 / 目前平台不支援直接讀取桌布圖像 / Direct wallpaper image access is unavailable on this platform".into()) }
+}
+
 // 固定主页文档签发；只能由可信主文档调用，不接受 HTML 或任意文件路径。
 #[tauri::command]
 async fn launcher_homepage_frame(app: tauri::AppHandle, window: tauri::WebviewWindow, id: String, expected: String, generation: String, avatar: String, skin: String) -> Result<Value, String> {
@@ -622,6 +633,12 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() != "main" { return; }
+            #[cfg(windows)]
+            if matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(true)) {
+                if let Some(main) = window.app_handle().get_webview_window("main") {
+                    hardware_accel::sync_main_visibility(&main);
+                }
+            }
             #[cfg(desktop)]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // 所有模块都把桌面 CloseRequested 当作意图，不在框架广播阶段提前清理。
@@ -641,7 +658,7 @@ pub fn run() {
         .invoke_handler({
             // 给宏生成的闭包明确的期望类型，避免立即调用时参数缺少推断上下文。
             let business: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> = Box::new(
-                tauri::generate_handler![launcher_call, launcher_send, launcher_start_titlebar_drag, launcher_homepage_frame, launcher_homepage_revoke]
+                tauri::generate_handler![launcher_call, launcher_send, launcher_start_titlebar_drag, launcher_homepage_frame, launcher_homepage_revoke, launcher_wallpaper_image]
             );
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 // 框架的 WebviewWindow 代表整个原生容器；还需证明请求由可信主文档发出。

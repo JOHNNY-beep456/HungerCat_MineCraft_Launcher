@@ -282,18 +282,49 @@ async fn clear<R:Runtime>(app:&AppHandle<R>)->Result<Value>{
         match before{Err(e)=>(Err(e),true),Ok((dir,old))=>clear_prepared(&dir,old,||handle.state::<storage::Storage>().compare_set_wallpaper_for_backend(&expected,""))}
     }))).await.map_err(|_|with_language(&join_language,cleanup_error))?
 }
+// 两种传输共用相同的文件名白名单、目录身份和单句柄有界读取。
+fn read_wallpaper(name: &str, root: &Path) -> Option<Prepared> {
+    let ext = owned_name(name)?;
+    let dir = wallpaper_dir(root).ok()?;
+    dir.verify().ok()?;
+    dir.child(name).ok()??;
+    let held = dir.source(name).ok()?.open().ok()?;
+    let limit = if ext == "gif" { GIF_MAX_SIZE } else { MAX_SIZE };
+    let bytes = read_held(held, limit, None).ok()?;
+    dir.verify().ok()?;
+    Some(Prepared { bytes, ext })
+}
+
 fn data_worker(name:String,root:PathBuf)->Result<Value>{
-    let empty=||Value::String(String::new());
-    if name.is_empty(){return Ok(empty());}
-    let Some(ext)=owned_name(&name) else{return Ok(empty())};
-    let Ok(dir)=wallpaper_dir(&root) else{return Ok(empty())};
-    if dir.verify().is_err(){return Ok(empty());}
-    let Ok(Some(_))=dir.child(&name) else{return Ok(empty())};
-    let Ok(source)=dir.source(&name) else{return Ok(empty())};
-    let Ok(held)=source.open() else{return Ok(empty())};
-    let Ok(bytes)=read_held(held,if ext=="gif"{GIF_MAX_SIZE}else{MAX_SIZE},None) else{return Ok(empty())};
-    if dir.verify().is_err(){return Ok(empty());}
+    let Some(Prepared { bytes, ext }) = read_wallpaper(&name, &root) else { return Ok(Value::String(String::new())) };
     Ok(Value::String(format!("data:{};base64,{}",mime(&ext).ok_or_else(invalid_image)?,base64::engine::general_purpose::STANDARD.encode(bytes))))
+}
+
+#[cfg(any(windows, test))]
+#[path = "wallpaper/display.rs"]
+mod display;
+
+/// 只返回已选壁纸的显示副本。窗口尺寸取自宿主，调用方不提供文件名、路径或解码参数。
+#[cfg(windows)]
+pub(crate) async fn display_bytes(app: &AppHandle, window: &WebviewWindow) -> Result<Vec<u8>> {
+    // 把许可移进真实 worker。换图或快速缩放时，最多只有一张大图正在解码。
+    static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let slot = SLOT.acquire().await.map_err(|_| cancelled())?;
+    let state = app.state::<storage::Storage>();
+    let settings = state.settings_for_backend()?;
+    let name = settings["backgroundImage"].as_str().unwrap_or_default().to_owned();
+    let root = state.data_root_for_backend();
+    let size = window.inner_size().ok().map(|s| (s.width, s.height));
+    let request = app.state::<crate::lifecycle::Gate>().enter()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _slot = slot;
+        complete_worker(request, || {
+            let bytes = read_wallpaper(&name, &root)
+                .map(|image| display::for_window(image, size))
+                .unwrap_or_default();
+            (Ok(bytes), true)
+        })
+    }).await.map_err(|_| cleanup_error())?
 }
 async fn data<R:Runtime>(app:&AppHandle<R>)->Result<Value>{
     let(name,root,language)={let state=app.state::<storage::Storage>();let settings=state.settings_for_backend()?;(settings.get("backgroundImage").and_then(Value::as_str).unwrap_or("").to_owned(),state.data_root_for_backend(),settings.get("language").and_then(Value::as_str).unwrap_or("zh-CN").to_owned())};

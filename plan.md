@@ -3676,6 +3676,148 @@ CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64�
 - `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- plugins:: channels_are_exact_and_separated homepage::protocol::`：13 通过 / 0 失败。
 - 本机 Windows x64 NSIS 与 MSI 均构建成功，`7z t` 均通过。NSIS **17,688,141 B**，SHA-256 `0EBCB09C9FE0673F42551CA416867905B7B18DF77131731CE75FECF27481AED2`；MSI **25,456,640 B**，SHA-256 `5EA9D94BEB6F34AE7D9D55A7ABA88EB3D530AD4B75164D1A6287BA0C94ACB7B8`。NSIS / MSI 目录完整性检查分别为 46 / 5 项，均为 0 Low。
 - 从 NSIS 解包及用 `msiexec /a` 管理安装提取 MSI 后，主程序和 EasyTier core / cli 均为 x64；两个包内 EasyTier 文件哈希相同。主程序大小及版本相同，但 NSIS / MSI 版本的 SHA-256 不同，经逐字节对比只有 `.rdata` 区 2 个字节有差异；原因未确定，因此没有声称主程序二进制完全一致。
-- `main` 与 `v0.9.0` tag 已推送，均指向 `42d99d0c0619d1b1948ef8516ca4d4af421bb55a`。GitHub Actions run `52078028891`（[查看运行](https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/actions/runs/52078028891)）正在构建全平台。
+- `main` 与 `v0.9.0` tag 已推送，均指向 `42d99d0c0619d1b1948ef8516ca4d4af421bb55a`。GitHub Actions run `52078028891`（[查看运行](https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/actions/runs/52078028891)）成功：Windows 三架构、Linux 三架构、macOS 双架构和 Store 上传包共 8 个构建 job 全绿。随后 `v0.9.0` Release 已发布，25 个附件全部可用。
 
-**发布状态**：等待 Actions 各架构成功并核对完整 Release 附件；通过后再发布 Draft。Android 本轮不由该 GitHub Actions 工作流构建或上传。
+**发布状态**：Release `v0.9.0` 已于 2026-12-27 09:07:50 UTC 发布，正式版（非预发布），附件共 25 个；Release 正文保持 `CHANGELOG.md` 的版本条目。Android 本轮不由该 GitHub Actions 工作流构建或上传。
+
+## 117. Modrinth 整合包备用地址与社区下载源（0.9.1-dev1，2026-12-27）
+
+**目标**：让 `.mrpack` 文件候选地址在下载失败时仍可逐个回退、下载后维持清单和官方摘要校验，并在「设置 → 下载」提供社区资源文件源策略。
+
+**调查**：
+- 用户归档 `1.20.1-Fabric - Yancheng 2.0.4.zip` 是 109,803,868 B ZIP，逐项 CRC 校验通过。全包共 22 项：Modrinth formatVersion 1 清单和 21 个覆盖文件。Minecraft 1.20.1、Fabric 0.19.5，29 个远程文件共 340,891,059 B，其中 21 个有备用地址。含中文改名路径及 `Axiom-5.4.2-for-MC1.20.1.jar.filepart`，后者按原名保留，不自动启用。
+- 当前源码解析得到同一清单及全部远程成员；28 个含 Modrinth CDN 的条目逐一与 Modrinth 官方版本 API 的文件 URL、大小、SHA-1、SHA-512 对照一致。另一个 `splineroads` 条目没有 Modrinth URL，只声明两条 ForgeCDN 地址；媒体地址实取 10,217,998 B 且 SHA-1 与清单一致，另一条 edge 地址本机读取超时。
+- 仅对照 [PCL2 的公开导入行为](https://github.com/Meloong-Git/PCL/blob/7076393d4d9b1181e6f0fc17b53dd076d308192d/Plain%20Craft%20Launcher%202/Modules/Minecraft/ModModpack.vb)：按清单的 `downloads` 取候选，使用清单目标路径和 SHA-1。HCMCL 原实现命中 Modrinth URL 后切为单一 `BoundDownload`，丢失 ForgeCDN 等备用地址。单次传输失败还会停止外层任务，导致 `linked_join` 可能只报「下载已取消」。本次在 HCMCL 现有 Rust 实现上独立修改，未引入 PCL2 源码、资源或依赖。
+
+**实现**：
+- `modpack/remote.rs` 将 Modrinth 官方元数据与清单大小、摘要对账。保留已绑定的官方首选地址，其余候选按清单顺序回退；逐跳校验公网 DNS，每次失败先清理成员暂存，全部摘要通过才写入 `files[].path`。取消、实例写入或清理失败均停止任务。
+- `communitySource` 加入「设置 → 下载」：MCIM 优先、自动（默认，原地址失败后尝试 MCIM）、不追加镜像。应用于模组、资源包、光影安装和更新、资源导出与整合包成员；官方 API、游戏文件、版本列表和整包归档地址维持原规则。`catalog.rs` 换源前等待 writer 结束后重置同一文件，避免上一份内容混入。
+- 版本统一到 `0.9.1-dev1`，Android versionCode 10030。README、CHANGELOG、AGENTS 与本记录同步更新。
+
+**验证**：
+- `npm run typecheck`、全量 28 个 `scripts/test-*.mjs`、`npm run build:tauri:web` 均通过。加载实际设置注册表，确认下载板块三项选项值、默认值与三语文案齐全。Rust 定向测试 `cargo test --locked --lib --config 'profile.test.package.hcmcl-tauri.debug=1' -- modpack:: catalog:: resource_updates:: desktop_export::` 为 **301 通过 / 0 失败**，包含短响应、错误摘要后回退并以中文清单路径写入的回环 HTTP 测试。
+- 修改前的真实联网导入运行 612 秒，进入成员安装阶段后报 `下载已取消`。独立成员测试到第 14 个文件后人为停止。没有用户端原始错误日志，无法确认两次失败的具体网络端点相同。
+- 用同一个真实文件验证 MCIM `/data/...` 与 `/files/...` 路由，均返回 302 至对应官方 CDN，经重定向得到 585,207 字节，SHA-1 与清单一致。镜像不保证独立托管，桌面端保留重定向确认。
+- Windows x64 NSIS 构建成功：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.9.1-dev1_x64-setup.exe`，**17,725,386 B / 16.90 MiB**，SHA-256 `D9F8C3296A42780D6AFF37D0CBA614A8DE1CFD4007776AD9D5874D6879BEACBD`。`7z t` 通过（12 个文件）；包内主程序、EasyTier core / cli 均为 PE `0x8664`；NSIS 输出目录完整性检查 **47 个对象 / 0 Low**。
+
+**未验证**：完整 29 文件整合包联网导入因在线下载耗时没有再次完成；Minecraft 启动、真实 NSIS 安装 / 覆盖升级及其它平台包未验收。MCIM 重定向仍需要用户确认。`v0.9.0` 已发布；本次本地 `0.9.1-dev1` 改动未提交或推送。
+
+## 118. 直接提取整合包内同目标模组（0.9.1-dev2，2026-12-27）
+
+**目标**：包内已提供同一安装路径的模组时免去重复下载，保留客户端覆盖顺序、归档校验和未命中成员的换源策略。构建 Windows x64 NSIS 安装包。
+
+**实现**：
+- `modpack/plan.rs` 用 `mod_jar_key` 匹配 `mods/` 下的完整 JAR 目标路径，沿用暂存层在所有平台上的大小写折叠规则。`modpack/remote.rs` 仅索引清单前缀内的 `overrides` 和 `client-overrides`，命中后不再把对应条目放进下载列表。同名异目录、服务端文件、`.jar.disabled` 和 `.jar.filepart` 均不算命中。
+- CurseForge 完整目标命中时先校验项目和文件 ID；缺少明确目录时仍读取官方元数据，由类别与文件名确定安装路径。MCBBS 无下载地址的本地文件继续在 `modpack/materialize.rs` 校验清单大小与摘要。
+- 保留完整导入计划供原授权归档复核。覆盖文件可以与被替换的远程内容不同；按 `overrides` → `client-overrides` 写入暂存，读取至 EOF 校验 CRC，错误时不发布实例。
+- 五个版本文件中六处产品版本同步为 `0.9.1-dev2`，Android `versionCode` 为 10040。
+
+**验证**：
+- `npm run typecheck` 通过；全部 28 个 `scripts/test-*.mjs` 共 489 项通过、0 失败。
+- `npm run build:tauri:web` 通过，593 个模块，`App-*.js` 183.08 kB。`rustc -vV` 确认宿主为 `x86_64-pc-windows-msvc`，构建前 EasyTier core / cli 均为 `0x8664`。
+- 新增 5 条合成归档回归，覆盖实际导入、客户端优先级、完整目标匹配、无效 CRC 清理、CurseForge ID 和 MCBBS 本地摘要。合成包使用本地缓存的基础版本，Modrinth 条目使用在联网前就会被官方绑定拒绝的地址，命中的 JAR 全部由包内覆盖层写入，未创建成员下载缓存。
+- 以用户提供的 `1.20.1-Fabric - Yancheng 2.0.4.zip` 只读执行 `plan` 和两个 `materialize::apply` 阶段，两个 JAR 提取后 SHA-1 均与原归档一致，`Axiom…jar.filepart` 保持原名。两者与 29 个远程成员的目标路径无交集，这份包仍有 29 个远程文件需要下载。临时专项检查及测试目录已删除。
+- 最终 Rust 串行定向命令通过：`cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --config 'profile.test.package.hcmcl-tauri.debug=1' -- modpack:: catalog:: resource_updates:: desktop_export:: --test-threads=1` 为 **306 通过 / 0 失败**，包含 5 条新增导入回归与 Windows 文件发布测试。此前并行测试偶发过暂存清理失败，单测重跑及这次串行完整复跑均通过。
+- Windows x64 NSIS 构建成功，后续以同版本重打覆盖，当前大小和 SHA-256 见第 120 节。本轮 `7z t` 通过（12 个文件）；包内主程序与 EasyTier core / cli 的 PE machine 均为 `0x8664`；NSIS 目录完整性检查 **48 项 / 0 Low**。Release 构建输出 114 条既有 Rust 警告，并报告 lib/bin 的 PDB 文件名冲突；构建及封装均成功。
+
+**未验证**：未完成该整合包剩余 29 个成员的完整联网导入，也未实装 NSIS 包或验证覆盖升级；Minecraft 实际启动、Linux / macOS / Android 构建与设备行为未测。两项本地 JAR 的提取及摘要已按真实归档验证。`0.9.1-dev2` 改动尚未提交或推送。
+
+## 119. 小文件下载提速与 Windows x64 同版本重打（0.9.1-dev2，2026-12-27）
+
+**改动**：
+- `downloads.rs`：原版资源按目录复用计划阶段的路径检查；文件校验只计算清单要求的摘要，缓存命中直接返回已核实的长度。按文件大小申请缓冲，使用原写句柄处理尾块和同步，再从磁盘复核并原子替换。保留原有下载并发设置、续传、分段和换源策略。
+- `modpack/remote.rs`、`modpack/import.rs`：最多并发 4 个官方元数据查询，按清单顺序核算路径和总量。已声明大小且不超过 1 MiB 的文件使用独立内存缓冲，超过上限或未知大小的文件共用单一磁盘暂存。整批传输最多 8 个，并受原有并发设置和下载档位限制。实例仍在暂存目录内串行写入，整批成功后才应用覆盖文件。按成员汇总进度，重试时替换对应字节数；进度至少间隔 100ms 汇报，速度按采样窗口计算，过短的完成窗口速度为 0，结束时总字节数使用实际接收量。
+- `modpack/network.rs`、`catalog.rs`：每一跳重新检查地址，只有同一来源和相同的已验证地址列表才能复用整合包下载连接。CurseForge 小成员与文件导出共用官方元数据检查、传输上限和备用源。串行处理重定向确认；成员失败时取消本批其余传输，等待写入和清理结束后返回原错误。
+
+**本机对比**：Windows x64，Rust `test` 配置，回环 HTTP、每个文件 4 KiB、并发设置 16、自动档，每组运行三次取中位数。各轮使用独立的临时目录。资源批次核对请求次数，整合包批次在计时结束后发布测试实例并逐文件比对内容。
+
+| 测量范围 | 优化前 | 优化后 | 耗时减少 |
+| --- | ---: | ---: | ---: |
+| 512 个原版资源首次下载，包含计划生成，服务端无附加延迟 | 2.1480 s | 0.8775 s | 59.1% |
+| 上述批次的计划准备（含测试 URL 替换与计划复制） | 777.32 ms | 5.92 ms | 99.2% |
+| 512 个资源命中缓存，复用已有计划 | 194.56 ms | 127.91 ms | 34.3% |
+| 24 个整合包成员，服务端每次延迟 25 ms，含校验和写入实例暂存 | 10.2443 s | 1.4845 s | 85.5% |
+
+整合包批次每轮连接数从 24 降到 8。计时从已绑定的成员计划开始，未计入外部 API、真实 DNS、TLS、归档解析和最终发布，不能据此估算完整公网安装耗时。临时测速服务、测速入口和测试生成的临时目录已删除。
+
+**最终源码验证**：
+- `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --config 'profile.test.package.hcmcl-tauri.debug=1' -- downloads:: modpack:: catalog:: resource_updates:: desktop_export:: mobile_files:: --test-threads=1`：**347 通过 / 0 失败**。覆盖缓存损坏、路径检查、大小和摘要、分段和续传、连接复用条件、混合文件批次、取消与错误后的收尾及备用源回退。
+- `npm run typecheck` 通过；28 个 `scripts/test-*.mjs` 共 **489 通过 / 0 失败**。五个版本文件共六处仍为 `0.9.1-dev2`，Android `versionCode` 10040。`rustc -vV` 为 `x86_64-pc-windows-msvc`，打包前两个 EasyTier 可执行文件均为 `0x8664`。
+- 在末尾调整目录前缀检查缓存与进度速度处理后，追加 6 个相关 Rust 用例，**6 通过 / 0 失败**；随后以最终源码重建 NSIS：`npx.cmd tauri build --bundles nsis` 成功，593 个前端模块，`App-*.js` 183.08 kB。Release 构建输出 113 条 Rust 警告，并提示 lib/bin 的 PDB 文件名冲突；构建及封装成功。
+- 此次安装包已由第 120 节的同版本重打覆盖，当前大小和 SHA-256 见下节。本轮 `7z t` 全部 12 项通过；包内主程序与 EasyTier core / cli 均为 x64（PE machine `0x8664`）；`fix-artifact-integrity.mjs --check` 检查 48 项、0 Low。
+- **未验证**：回环测速不代表公网下载时间；未实装本次 NSIS 包或验证覆盖升级，也未做真实 Minecraft 启动及其它平台构建。改动尚未提交或推送。
+
+## 120. WebView2 空闲内存与整合包失败诊断（0.9.1-dev2，2026-12-27）
+
+**实现**：
+- `hardware_accel.rs` 在主 WebView2 ready 后请求 `ICoreWebView2_19::SetMemoryUsageTargetLevel(LOW)`。API 不受支持时记录提示并继续启动；请求不关闭 GPU，也不是硬性工作集上限。磁盘设置读取和既有 `hardwareAcceleration` 策略保持原样。
+- `modpack/import.rs` 的失败终态事件增加原始 `error`，不再统一替换成泛化网络错误。`DownloadOrb.tsx` 的全局失败卡片提升到 App 根 Shell 持续监听，并按当前语言解析三语后端文案；实例页结束状态可选择文字，失败与成功的 Spinner / aria 状态分开。
+- `scripts/test-tauri-progress.mjs` 增加终态错误透传与全局提示挂载断言；测试文件数仍为 28。
+- `modpack/network/ranges.rs` 对有大小和摘要的 2–256 MiB 社区成员使用 1 MiB 分段，并行获取后按序写入。每段最多尝试 5 次，同源 206 正文中断后从已接收字节处继续；首段不支持分段时回退整文件。每次请求仍校验 DNS 和重定向，安装前核对完整文件大小及全部摘要。
+- `modpack/remote.rs` 让小文件、整文件、Range 共用同一批传输许可，数量不超过生效的下载并发、连接数及 8 三者中的最小值。全部来源失败时保留文件名、首个与末个原因。原始归档 CRC 全部通过；本机复现过 JCM 换源需确认、`ocelotsignmod` 分段读取中断，随后备用镜像因无桌面句柄报告「社区资源重定向未获确认」。保留正式重定向确认机制，未加入自动批准开关。
+
+**WebView2 私有工作集实测**：
+- Windows x64 发布 exe、默认 GPU 开启、隔离 WebView2 用户目录；采样口径是启动器及其全部 WebView2 子进程按父 PID 递归组成的进程树，合计 `WorkingSetPrivate`。
+- 启动时约 15 秒样本超过 100 MB：本次 NSIS 内提取的主程序于 15.5 / 15.9 秒分别采到 140,025,856 / 140,468,224 B。WebView2 回收空闲页面资源后，35–600 秒样本范围为 51,396,608–86,609,920 B（约 49.02–82.60 MiB）；120 / 180 / 240 / 300 / 420 / 600 秒分别为 72,298,496 / 81,645,568 / 80,609,280 / 82,116,608 / 82,567,168 / 86,609,920 B。全程 7/7 个进程完成采样，主窗口可见，GPU 子进程仍存在，未传入 `--disable-gpu`。
+- 最终 NSIS 内的主程序单独隔离 WebView2 用户目录实际运行 10 分钟；35–600 秒样本均低于十进制 100 MB，600 秒进程树私有工作集为 86.61 MB。约 15 秒启动阶段样本高于 100 MB，因而目标只在页面空闲并完成 WebView2 回收后通过。此结果仅代表本机这次 Windows x64 构建与当前 WebView2 Runtime，不保证其它设备或启动峰值低于 100 MB。
+
+**验证**：
+- `cargo check --manifest-path src-tauri/Cargo.toml --locked --lib` 通过。`cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --config 'profile.test.package.hcmcl-tauri.debug=1' -- modpack:: downloads:: catalog:: desktop:: hardware_accel:: resource_updates:: mobile_files:: --test-threads=1`：**412 通过 / 0 失败 / 1 ignored**。手动联网用例单独运行，在隔离临时目录中执行测试 exe 和对应 manifest 的副本，避免 Windows 文件占用影响后续链接。
+- `npm run typecheck` 通过；全部 28 个 `scripts/test-*.mjs` 为 **491 通过 / 0 失败**；`node scripts/test-i18n.mjs` 为 **14 通过 / 0 失败**；`git diff --check` 通过。
+- 使用 `F:\QQ文件\1.20.1-Fabric - Yancheng 2.0.4.zip` 完成真实网络全量导入，耗时 **4,728.81 秒**。测试在临时隔离游戏目录运行，并从同一临时工作区复制已准备的 Minecraft 基础资源；使用测试 exe 与应用清单的临时副本，未改现有用户实例。终态为 `1 passed`，验证 29 个远程清单成员逐一匹配声明大小、SHA-1、SHA-512；实例成功发布，含 30 个模组 JAR，`Axiom-5.4.2-for-MC1.20.1.jar.filepart` 保持原样，未发布暂存已清空。
+
+**Windows x64 同版本重打**：`npx.cmd tauri build --bundles nsis` 成功，`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.9.1-dev2_x64-setup.exe` 为 **17,755,556 B / 16.93 MiB**，SHA-256 `8162CCAFC52007B117C9CEE4952B27B172AC12D5AA8E3E2DE2FDCBD328D2C513`。`7z t` 通过（12 项），包内主程序和 EasyTier core / cli 的 PE machine 均为 `0x8664`，两份 EasyTier 与构建资源逐字节一致，主程序与 release 目录中的 exe 仅差 Tauri 的 `UNK` → `NSS` 三字节标记。`node scripts/fix-artifact-integrity.mjs --check src-tauri/target/release/bundle/nsis` 检查 48 项、0 Low。构建仍有 112 条 Rust 警告和 lib/bin PDB 同名提示。安装包未签名，保留工作区改动，未提交、未推送、未发布。
+
+**清理与验收范围**：临时整合包实例、基础资源副本和运行器由隔离工作区清理；剩余缓存副本、日志与临时运行脚本在本轮验证结束后删除。未执行 NSIS 安装或覆盖升级，未启动 Minecraft、登录真实账号或测试其它平台。完整导入是实际公网候选下载与摘要验收，不构成游戏启动或其它机器端到端验收。
+
+## 121. 启动加载、壁纸与后台内存（0.9.1-dev3，2026-12-28）
+
+**实现**：
+
+1. 首页和简中兜底词典保持同步加载，其他词典分别打包。Win10 桌面、资源管理器、TUI、BA 装饰、玻璃光源、玩家模型和 Markdown 解析器按需加载。保留显示中的文案和在途翻译，清理时将译文、无需翻译和失败历史各收敛到 512 条，活动条目超出时优先保留。整合包导入弹窗关闭后释放实例快照。
+2. Windows 的 `launcher_wallpaper_image` 只读取当前设置指定的私有文件，沿用主文档授权和单句柄大小限制，二进制返回。按窗口物理尺寸以 128 px 向上分档，按 `cover` 缩放；只允许一个解码任务，收益过小、超出预算、动图或带 EXIF 时传原图。显示副本不写盘，设置预览共享背景 Blob。换档只接纳最新请求，旧 URL 随替换或卸载释放。其他平台保留原传输方式。
+3. 继续向主 WebView2 请求 LOW，按 HWND 可见性和最小化状态同步 Controller `IsVisible`，保留 GPU 设置。隐藏时停止首页内存、反馈、联机列表、Win10 时钟等展示轮询，暂停模型等装饰动画，恢复时立即刷新并丢弃过期结果。未挂起整个 WebView，未强制清空工作集，未修改安全策略。
+
+**构建与回归**：
+
+- `npm run typecheck`、`npm run build:tauri:web`、`cargo check --manifest-path src-tauri/Cargo.toml --locked --lib`、`rustfmt --edition 2021 --check src-tauri/src/wallpaper/display.rs` 通过。Vite 报告 `App` / `ui` 分别为 146.30 / 159.17 kB；`marked` 为 39.21 kB，简中 / 繁中 / 英文分别为 61.13 / 62.72 / 94.08 kB。打包报告中的大小不能换算成运行时节省的内存。
+- 全部 28 个 `scripts/test-*.mjs` 共 **493 通过 / 0 失败**，包括隐藏与恢复时的轮询代次、壁纸请求合并和迟到 Blob 释放。内存中另对三张翻译表各填充 2,048 条，验证保留 660 条当前列表、另一页面及在途条目，释放后各保留 512 条。
+- `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- wallpaper:: hardware_accel:: desktop_shell:: desktop::desktop_window_modes:: document_access:: storage::tests::wallpaper channels_are_exact_and_separated --test-threads=1`：**52 通过 / 0 失败**。
+- 五个版本文件均为 `0.9.1-dev3`，Android `versionCode` 10050。`npx.cmd tauri build --bundles nsis` 成功，仍有 112 条 Rust 警告及 lib/bin 同名 PDB 提示。Windows x64 安装包 `src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.9.1-dev3_x64-setup.exe`：**17,825,173 B / 17.00 MiB**，SHA-256 `9E1E07357C9B82D8A310646B39808CC9FABAA226AF1CEFD7A53642B19786D441`，未签名。`7z t` 通过（12 项）；包内主程序、EasyTier core 和 cli 的 PE machine 均为 `0x8664`。两份内核与资源逐字节一致，主程序与 release 目录版本只差 Tauri 的 `UNK` → `NSS` 标记。`node scripts/fix-artifact-integrity.mjs --check src-tauri/target/release/bundle/nsis` 检查 49 项、0 Low。
+
+**Windows 包内主程序实测**（隔离便携目录及 WebView2 用户数据；界面探测使用仅本机的临时调试端口）：
+
+- 测试主页首屏仅加载简中词典；英文和繁中冷启动各加载简中及所选词典。设置切换英文 → 繁中 → 简中，标题分别为 `Settings` / `設定` / `设置`。合成更新日志打开后首次请求 `marked`，标题、加粗与换行渲染通过，取消后未下载。TUI 终端、BA 装饰、液态玻璃和 Win10 桌面均能打开。
+- 1200×800、缩放 100% 时，3840×2160 PNG 在 dev2 以原尺寸显示，dev3 以 1593×896 显示。缩至 914×591 后为 1138×640，设置预览复用同一 URL，清除壁纸后样式撤销。3200×1800 JPEG 缩至 1593×896；带方向标记的 JPEG、APNG、GIF、动态 WebP 的显示 Blob 摘要与私有文件一致，原文件均未改写。`connect-src` 限制页面直接请求 `blob:`，测试在创建 Blob 时核对摘要，保留 CSP。
+- 使用合成账号和本地皮肤显示 3D 模型，最小化、收进托盘各往返 20 次，共收到 80 次可见性事件和 40 次恢复刷新。另在两种状态下各隐藏 36 秒，均观察到模型暂停、首页内存查询 0 次，测试计时器仍执行 36 次，恢复时各刷新一次，模型继续转动。未使用真实账号。
+
+**内存对照方法**：
+
+- Windows x64（26H2，26300.10251），本机登记的 WebView2 Runtime 版本 159.0.4402.78。分别提取 §120 的 dev2 和本节 dev3 NSIS 主程序，每个版本按 6 个和 9 个实例分两组运行，每个场景 3 份独立的便携配置与 WebView2 数据。GPU 开启。默认主题，空账号；3D 场景单独使用调试端口注入合成账号和本地皮肤，确认模型渲染后断开调试连接。
+- 从每个启动器 PID 递归收集全部 WebView2 子进程，加上主程序汇总 WMI `WorkingSetPrivate`，采用十进制 MB。按组内最后一个实例起算，先启动的实例会多运行数秒。35 秒采样后执行最小化或收进托盘，345 秒采样后恢复，实际隐藏约 310 秒。多实例并行、系统缓存和窗口遮挡都会带来波动；不据此承诺其它设备的峰值或内存上限。
+
+**进程树私有工作集对照**（每个场景各取三次样本，差值按中位数计算，单位 MB）：
+
+| 场景 | dev2 样本 | dev3 样本 | 中位数 dev2 → dev3 | 差值 |
+| --- | --- | --- | --- | ---: |
+| 启动约 15 秒 | 137.40 / 139.11 / 140.48 | 140.28 / 140.63 / 139.30 | 139.11 → 140.28 | +1.17 |
+| 首页约 35 秒 | 50.48 / 52.07 / 50.81 | 48.82 / 50.00 / 49.94 | 50.81 → 49.94 | −0.87 |
+| 首页 10 分钟 | 85.75 / 85.91 / 82.99 | 85.30 / 86.83 / 85.00 | 85.75 → 85.30 | −0.45 |
+| 最小化约 5 分钟 | 79.58 / 82.42 / 82.29 | 68.72 / 69.32 / 67.36 | 82.29 → 68.72 | −13.57 |
+| 托盘隐藏约 5 分钟 | 82.82 / 84.72 / 84.52 | 68.77 / 67.97 / 67.85 | 84.52 → 67.97 | −16.55 |
+| 4K 壁纸 10 分钟 | 86.01 / 86.28 / 87.15 | 84.17 / 85.19 / 85.32 | 86.28 → 85.19 | −1.09 |
+| 3D 模型 10 分钟 | 108.88 / 108.58 / 106.99 | 110.01 / 105.31 / 108.27 | 108.58 → 108.27 | −0.31 |
+
+- 各行使用完整的 7 进程样本。dev2 模型 1 在 180 秒、dev3 首页 2 和模型 2 在 120 秒遇到进程数变化，缺失的中间读数均未计入。dev3 托盘 2 恢复后在 420 秒可见且未最小化，600 秒又处于最小化状态，原因未确认；托盘对照只使用恢复前的 345 秒数据。
+- 主要收益在后台，最小化和托盘中位数分别下降 **16.5%** 和 **19.6%**。按中位数，35 秒首页达到建议的 50 MB；启动 120 MB、首页 10 分钟 70 MB、最小化 50 MB 和托盘 40 MB 均未达到。启动读数略高，长时间可见场景的差距较小。dev3 首页 1 在 600 秒时主程序占 5.53 MB，WebView2 的渲染、浏览器和 GPU 进程分别占 37.76、19.00、14.34 MB，另有工具及崩溃处理进程。托盘 1 在 345 秒仅扣除渲染进程后仍占 47.50 MB。
+
+**交付范围**：安装包及包内主程序的 FileVersion / ProductVersion 均为 `0.9.1-dev3`。`git diff --check` 通过。隔离运行目录、临时配置、壁纸、采样和界面测试脚本已清理。未执行安装或覆盖升级，未测试真实账号、Minecraft、后台长时间下载或双机联机，未构建其他平台。未提交、推送或发布。
+
+## 122. Node.js 26.15.1 与 Windows x64 打包（0.9.1-dev4，2026-12-30）
+
+- 根 `package.json` 的 `engines.node` 固定为 `26.15.1`；`build-tauri.yml` 的 Windows、Linux、Linux armv7 和 macOS 四个任务用 `node-version-file: package.json` 读取。本机已有 Node.js v26.15.1 x64，未更改系统安装。独立的 HCMCL CLI 发布流程保持原样。
+- npm 未发布 `@types/node@26.15.1`。主项目和 `packages/plugin-cli` 声明 `^26.6.12`，锁定 `26.6.12` 与 `undici-types@8.9.0`。npm 12 全新安装时对旧镜像地址报 `EALLOWREMOTE`，用 `npm install --package-lock-only --omit-lockfile-registry-resolved --ignore-scripts --offline` 让注册表依赖跟随当前 npm 源。保留所有原有完整性摘要、工作区链接和其他依赖版本。
+- 本机使用随 Node.js 安装的 npm 11.21.3 与本机默认 npm 12.2.3 分别在隔离目录执行 `npm ci`（跳过旧 Electron 二进制下载）、`npm run typecheck`、`npm run build:plugins`、`npm run build:tauri:web`，两组均通过，78 个前端文件的相对路径和 SHA-256 一致。npm 12 默认阻止 Electron / esbuild 安装脚本，Windows x64 仍可使用平台依赖完成构建。主工作区 28 个 `scripts/test-*.mjs` 共 **493 通过 / 0 失败**。
+- 五个版本文件均为 `0.9.1-dev4`，Android `versionCode` 递增到 `10060`。锁文件调整后在 Windows x64 用本地 Tauri CLI 再次执行 `tauri build --bundles nsis`。构建仍有原有的 112 条 Rust 警告和 PDB 同名提示。
+- 最终安装包：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.9.1-dev4_x64-setup.exe`，**17,826,659 字节（17.00 MiB）**，SHA-256 `3D4BB302821E34EEDA620E61B24E9B1A9684F5187B788F49E58C16995B9C37BA`，未签名。`7z t` 通过（12 项），安装包和主程序的 FileVersion / ProductVersion 均为 `0.9.1-dev4`。解包后主程序与两个 EasyTier 内核均为 `0x8664`，内核与资源逐字节相同，主程序与 release 目录的文件只差 Tauri `UNK` → `NSS` 标记。完整性检查 50 项、0 Low。
+- 已清理本轮临时目录。未运行安装或覆盖升级，未实机启动游戏，未在 GitHub Actions 或其他平台构建；未提交、推送或发布。

@@ -12,7 +12,8 @@ async function test(label, run) {
 function load(path, mocks = {}, context = vm.createContext({ Object, Array, Uint8Array, URL, Headers, console, setTimeout, clearTimeout })) {
   const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
   const output = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+    fileName: path,
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
   }).outputText
   const module = vm.runInContext('({ exports: {} })', context)
   const require = (key) => {
@@ -104,6 +105,29 @@ await test('统一原生封装投递到既有整合包和下载进度订阅', as
   assert.deepEqual(downloads, [payload])
   assert.equal(current.failures.length, 0)
   current.dispose()
+})
+
+await test('导入失败原因随终态保留，成功终态不附带旧错误', async () => {
+  const current = fixture()
+  const received = []
+  current.api.modpack.onProgress((payload) => received.push(payload))
+  await current.ready
+  const failed = { taskId: 'modpack-import:1', phase: 'done', percent: 0, error: 'example.jar：整合包下载 HTTP 503' }
+  const success = { taskId: 'modpack-import:2', phase: 'done', percent: 100 }
+  for (const payload of [failed, success]) current.native('launcher:event', { channel: 'modpack:progress', payload })
+  assert.deepEqual(received, [failed, success])
+  current.dispose()
+})
+
+await test('整合包失败提示随全局应用挂载并按当前语言解析后端文案', async () => {
+  const app = readFileSync(new URL('../src/renderer/src/App.tsx', import.meta.url), 'utf8')
+  const component = readFileSync(new URL('../src/renderer/src/components/DownloadOrb.tsx', import.meta.url), 'utf8')
+  const backend = load('src/shared/backend-text.ts')
+  backend.setBackendLanguage('en')
+  assert.match(app, /<ModpackImportFailures\s*\/>/)
+  assert.match(component, /window\.api\.modpack\.onProgress/)
+  assert.match(component, /resolveBackendValue\(failure\.error\)/)
+  assert.equal(backend.resolveBackendValue('整合包下载失败 / 整合包下載失敗 / Modpack download failed: timeout'), 'Modpack download failed: timeout')
 })
 
 await test('裸事件、未知通道和无效封装不能误投递', async () => {
@@ -304,6 +328,86 @@ await test('订阅异常隔离，公开通道与内部快照、拖动通道分�
   assert.deepEqual(pluginCalls.sort(), Object.keys(current.api.plugins).filter((key) => key !== 'onChanged').map((key) => `plugins:${key}`).sort())
   assert.equal('voiceState' in current.api.ai, false, '内部快照不增加共享 LauncherApi 方法')
   current.dispose()
+})
+
+await test('展示轮询在隐藏和卸载时作废旧响应，恢复只刷新一次', async () => {
+  const document = Object.assign(new EventTarget(), { hidden: false })
+  const timers = new Set()
+  const window = {
+    setInterval(fn) { timers.add(fn); return fn },
+    clearInterval(fn) { timers.delete(fn) }
+  }
+  let stop, idle
+  const { useAdaptivePolling } = load('src/renderer/src/store.tsx', {
+    react: { createContext: () => ({}), useRef: (current) => ({ current }), useEffect: (effect) => { stop = effect() } },
+    'react/jsx-runtime': {}, '@tauri-apps/api/core': {}, '@shared/settings': {}, './wallpaper': {},
+    './announcement': {}, './i18n': {}, '@shared/backend-text': {},
+    './startup': { runWhenIdle(fn) { idle = fn; return () => { idle = undefined } } }
+  }, vm.createContext({ document, window }))
+  const pending = []
+  const hide = (hidden) => { document.hidden = hidden; document.dispatchEvent(new Event('visibilitychange')) }
+  useAdaptivePolling((current) => new Promise((resolve) => pending.push({ current, resolve })), 30000)
+  assert.equal(timers.size, 1)
+  assert.equal(pending.length, 0)
+  idle()
+  for (const tick of timers) tick()
+  assert.equal(pending.length, 1, '同一轮慢响应不能叠加请求')
+  hide(true)
+  assert.equal(idle, undefined)
+  assert.equal(timers.size, 0)
+  hide(false)
+  hide(false)
+  assert.equal(pending.length, 2)
+  assert.equal(pending[0].current(), false)
+  assert.equal(pending[1].current(), true)
+  pending[0].resolve()
+  await new Promise(setImmediate)
+  for (const tick of timers) tick()
+  assert.equal(pending.length, 2, '旧请求结束不能释放新请求的占用')
+  stop()
+  pending[1].resolve()
+  hide(true)
+  hide(false)
+  assert.equal(pending[1].current(), false)
+  assert.equal(timers.size, 0)
+})
+
+await test('壁纸仅发无参二进制请求，同档复用，换档与卸载后释放迟到的 Blob', async () => {
+  const document = Object.assign(new EventTarget(), { hidden: false })
+  const window = Object.assign(new EventTarget(), {
+    __TAURI_INTERNALS__: {}, api: { platform: 'win32' }, innerWidth: 1100, innerHeight: 800, devicePixelRatio: 1,
+    setTimeout: (fn) => { fn(); return 1 }, clearTimeout() {}
+  })
+  const calls = [], shown = [], revoked = []
+  let cleanup, count = 0
+  const URL = { createObjectURL: (blob) => `${blob.type}:${++count}`, revokeObjectURL: (url) => revoked.push(url) }
+  const { useWallpaperUrl } = load('src/renderer/src/wallpaper.ts', {
+    react: { useState: () => [null, (image) => shown.push(image.url)], useEffect: (fn) => { cleanup = fn() } },
+    '../../tauri/native-invoke': { nativeInvoke: (...args) => new Promise((resolve) => calls.push({ args, resolve })) }
+  }, vm.createContext({ document, window, URL, Blob, ArrayBuffer, Uint8Array }))
+  const complete = async (i) => {
+    assert.deepEqual(calls[i].args, ['launcher_wallpaper_image'])
+    calls[i].resolve(Uint8Array.of(0x89, 0x50, 0x4e, 0x47).buffer)
+    await new Promise(setImmediate)
+  }
+  const resize = (width) => { window.innerWidth = width; window.dispatchEvent(new Event('resize')) }
+  useWallpaperUrl('fixture.png')
+  await complete(0)
+  resize(1110)
+  assert.equal(calls.length, 1)
+  resize(1440)
+  resize(1700)
+  await complete(1)
+  assert.deepEqual(shown, ['image/png:1'])
+  assert.deepEqual(revoked, ['image/png:2'])
+  await complete(2)
+  assert.deepEqual(shown, ['image/png:1', 'image/png:3'])
+  resize(2000)
+  cleanup()
+  await complete(3)
+  resize(2400)
+  assert.equal(calls.length, 4)
+  assert.deepEqual(revoked, ['image/png:2', 'image/png:1', 'image/png:3', 'image/png:4'])
 })
 
 console.log(`\n结果：${passed} 通过 / ${failed} 失败`)

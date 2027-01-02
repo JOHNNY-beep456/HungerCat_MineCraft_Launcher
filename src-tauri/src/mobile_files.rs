@@ -554,7 +554,7 @@ mod android {
                     export_progress(&emit_app, &emit_id, &title, "mod", bytes, total, false, &emit_locale);
                 });
                 // 不能 select/drop 这个 future：其内部阻塞写开始后必须等 File 真正关闭。
-                let bytes = crate::catalog::write_export_download(bound, file, cancel.clone(), progress).await?;
+                let bytes = crate::catalog::write_export_download(bound, file, cancel.clone(), progress, crate::catalog::CommunitySource::from_settings(&settings)).await?;
                 {
                     let mut slot = state.exports.lock().map_err(|_| denied(&locale))?;
                     cancel.check()?; slot.lifecycle.commit(&id, epoch).map_err(|error| export_error(&locale, error))?;

@@ -15,10 +15,9 @@ import { Suspense, useCallback, useEffect, useRef, useState, type PointerEvent a
 import type { PageId } from './Sidebar'
 import { usePluginNav } from '../plugins/provider'
 import { Avatar, Icon } from './ui'
-import { activeGameDir, useApp } from '../store'
+import { activeGameDir, useAdaptivePolling, useApp } from '../store'
 import { useRuntime } from '../runtime'
-import { LazyInstanceManagePage, PageFallback, renderPage } from '../pages/router'
-import { FileManager } from './FileManager'
+import { LazyFileManager, LazyInstanceManagePage, PageFallback, renderPage } from '../pages/router'
 
 /** 启动器 logo 的 URL（与 TitleBar 同一份文件；理由见该处注释）。 */
 const logo = `${import.meta.env.BASE_URL}logo.png`
@@ -146,10 +145,7 @@ export function Win10Desktop(): JSX.Element {
   }, [fileManagerPath, fileManagerSeq, t])
 
   /* --- 任务栏时钟 --- */
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 20_000)
-    return () => clearInterval(timer)
-  }, [])
+  useAdaptivePolling(() => setNow(new Date()), 20_000)
 
   /* --- 任务栏托盘里的下载进度 --- */
   const activeDownloads = downloads.filter((d) => d.phase !== 'done')
@@ -451,7 +447,9 @@ export function Win10Desktop(): JSX.Element {
           >
             {w.filePath ? (
               // 自实现资源管理器：key 用当前目录，换目录时整块重挂载，内部状态干净
-              <FileManager key={w.filePath} initialPath={w.filePath} editOnDoubleClick />
+              <Suspense fallback={<PageFallback />}>
+                <LazyFileManager key={w.filePath} initialPath={w.filePath} editOnDoubleClick />
+              </Suspense>
             ) : w.managingId ? (
               <Suspense fallback={<PageFallback />}>
                 <LazyInstanceManagePage

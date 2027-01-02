@@ -1,6 +1,6 @@
 [package]
 name = "hcmcl-tauri"
-version = "0.9.0"
+version = "0.9.1"
 description = "HungerCat MineCraft Launcher Tauri v2"
 edition = "2021"
 rust-version = "1.77.2"
@@ -27,6 +27,7 @@ percent-encoding = "2"
 semver = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream", "http2"] }
 tokio = { version = "1", features = ["sync", "time", "macros", "rt-multi-thread", "fs", "io-util", "net"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 zip = { version = "0.6", default-features = false, features = ["deflate"] }
 regex = "1"
 # 完整解析 Forge / NeoForge 的 JAR 元数据，不用正则模拟 TOML。
@@ -56,8 +57,8 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 # 使用当前 Tauri 相同版本的 WebView2 事件接口，限制主页 iframe 自行导航。
 webview2-com = "=0.39.1"
 windows-core = "=0.62.2"
-# 只读取系统公开媒体会话与来源名称，版本与现有 Tauri 依赖相同。
-windows = { version = "=0.62.2", features = ["Foundation", "Media_Control", "ApplicationModel", "Win32_Security_Cryptography", "Win32_System_WinRT"] }
+# 系统媒体会话、凭据保护与主窗口实际可见性；版本与 Tauri 依赖相同。
+windows = { version = "=0.62.2", features = ["Foundation", "Media_Control", "ApplicationModel", "Win32_Security_Cryptography", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging"] }
 keyring = { version = "3.6.3", features = ["windows-native"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

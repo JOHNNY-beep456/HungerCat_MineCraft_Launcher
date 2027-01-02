@@ -10,9 +10,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { createPortal } from 'react-dom'
 import type { AndroidRuntimeEntry, JavaRuntime, LauncherSettings } from '@shared/types'
 import { customBackgroundBlockedBy, customBackgroundCss, skinTakesOver } from '@shared/settings'
-import { useApp } from '../../store'
+import { useApp, useWallpaperPreview } from '../../store'
 import { Button, Checkbox, Icon, Segmented, Select, Switch, rangeStyle } from '../../components/ui'
-import { dataUrlToBlobUrl } from '../../wallpaper'
 import { LOCALES } from '../../i18n'
 import { Row } from './parts'
 import { GithubSkinPreview } from './GithubSkinPreview'
@@ -234,7 +233,7 @@ function CustomBackgroundRow(): JSX.Element {
 function WallpaperRow(): JSX.Element {
   const { settings, updateSettings, reloadSettings, t } = useApp()
   const [busy, setBusy] = useState(false)
-  const [preview, setPreview] = useState('')
+  const preview = useWallpaperPreview(settings)
   const [error, setError] = useState<string | null>(null)
 
   const choose = async (): Promise<void> => {
@@ -263,29 +262,6 @@ function WallpaperRow(): JSX.Element {
       setBusy(false)
     }
   }
-
-  /** 读取当前壁纸并转成 blob 预览地址（data URL 过长会让 <img> 拒绝加载）。 */
-  useEffect(() => {
-    if (!settings.backgroundImage) {
-      setPreview('')
-      return
-    }
-    let alive = true
-    let objectUrl = ''
-    void window.api.settings.wallpaperData().then(async (dataUrl) => {
-      if (!alive) return
-      objectUrl = dataUrl ? await dataUrlToBlobUrl(dataUrl) : ''
-      if (!alive) {
-        if (objectUrl) URL.revokeObjectURL(objectUrl)
-        return
-      }
-      setPreview(objectUrl)
-    })
-    return () => {
-      alive = false
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [settings.backgroundImage])
 
   return (
     <>

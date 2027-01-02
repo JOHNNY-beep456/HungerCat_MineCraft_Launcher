@@ -140,8 +140,54 @@ impl BootPolicy {
     }
 }
 
+/// 只跟随主窗口实际的显示状态。失焦时窗口仍可能可见，不能据此停止绘制。
+#[cfg(windows)]
+pub(crate) fn sync_main_visibility<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{GetAncestor, IsIconic, IsWindowVisible, GA_ROOT},
+    };
+    if window.label() != "main" { return; }
+    // 回到控制器的 UI 线程后再读取 HWND，避免排队的旧隐藏事件覆盖后续恢复。
+    let _ = window.with_webview(|platform| unsafe {
+        let controller = platform.controller();
+        let mut parent = HWND::default();
+        if controller.ParentWindow(&mut parent).is_err() { return; }
+        let root = GetAncestor(parent, GA_ROOT);
+        if root.0.is_null() { return; }
+        let visible = IsWindowVisible(root).as_bool() && !IsIconic(root).as_bool();
+        let mut current = windows_core::BOOL::default();
+        if controller.IsVisible(&mut current).is_ok() && current.as_bool() == visible { return; }
+        if controller.SetIsVisible(visible).is_err() {
+            eprintln!("[webview-memory] 未能同步主窗口可见性");
+        }
+    });
+}
+
 pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("hardware-acceleration")
+        .on_webview_ready(|webview| {
+            #[cfg(windows)]
+            if webview.label() == "main" {
+                use webview2_com::Microsoft::Web::WebView2::Win32::{
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, ICoreWebView2_19,
+                };
+                use windows_core::Interface;
+
+                // 向 WebView2 请求较低的内存目标。它是 best effort：GPU 设置和脚本继续正常运行，
+                // 不关闭用户选择的硬件加速；系统需要时，WebView2 可回收或换出暂时不用的页面内存。
+                let _ = webview.with_webview(|platform| {
+                    let result = unsafe {
+                        platform.controller().CoreWebView2()
+                            .and_then(|core| core.cast::<ICoreWebView2_19>())
+                            .and_then(|core| core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW))
+                    };
+                    if result.is_err() {
+                        eprintln!("[webview-memory] 当前 WebView2 不支持低内存目标");
+                    }
+                });
+            }
+        })
         .setup(|_app, _api| {
             #[cfg(windows)]
             {

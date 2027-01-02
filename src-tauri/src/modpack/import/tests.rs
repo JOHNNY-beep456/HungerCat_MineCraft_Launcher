@@ -1,4 +1,4 @@
-//! 仅使用合成临时文件与本地缓存；不启动 Java、不连接外网、不冒充游戏端到端。
+//! 默认仅使用合成临时文件与本地缓存。真实网络验证必须显式选中 ignored 用例。
 use super::*;
 use super::super::access::OpenedFile;
 use sha1::{Digest, Sha1};
@@ -13,17 +13,12 @@ impl Fixture {
         fs::create_dir(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
         let archive = root.join("source.mrpack");
-        let mut archive_file = ZipWriter::new(fs::File::create(&archive).unwrap());
-        let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-        for (name, bytes) in [
+        let result = Self { root, archive };
+        result.write_pack(&[
             ("bundle/modrinth.index.json", br#"{"name":"fixture-pack","dependencies":{"minecraft":"1.20.1"},"files":[]}"#.as_slice()),
             ("bundle/overrides/config/options.txt", b"override".as_slice()),
             ("bundle/client-overrides/config/options.txt", b"client".as_slice()),
-        ] {
-            archive_file.start_file(name, options).unwrap(); archive_file.write_all(bytes).unwrap();
-        }
-        drop(archive_file.finish().unwrap());
-        let result = Self { root, archive };
+        ]);
         let client = b"cached client fixture";
         result.file("versions/1.20.1/1.20.1.jar", client);
         result.file("versions/1.20.1/1.20.1.json", &serde_json::to_vec(&json!({
@@ -32,6 +27,15 @@ impl Fixture {
             "downloads":{"client":{"size":client.len(),"sha1":format!("{:x}",Sha1::digest(client))}}
         })).unwrap());
         result
+    }
+    fn write_pack(&self, entries: &[(&str, &[u8])]) {
+        let mut zip = ZipWriter::new(fs::File::create(&self.archive).unwrap());
+        let options = FileOptions::default().compression_method(CompressionMethod::Stored);
+        for &(name, bytes) in entries {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
     }
     fn file(&self, relative: &str, bytes: &[u8]) {
         let path = self.root.join(relative); fs::create_dir_all(path.parent().unwrap()).unwrap(); fs::write(path, bytes).unwrap();
@@ -76,6 +80,110 @@ async fn finish_run(fixture: &Fixture, custom: Option<String>, sink: Sink) -> (R
     (result, ledger, operation, source)
 }
 
+// 故意使用无法绑定版本的 CDN 路径：若仍尝试官方元数据绑定，测试会在联网前失败。
+fn jar_entry(path: &str) -> Value {
+    json!({"path":path,"fileSize":6,"hashes":{"sha1":format!("{:x}",Sha1::digest(b"remote"))},
+        "downloads":["https://cdn.modrinth.com/missing-version.jar"]})
+}
+
+#[tokio::test]
+async fn bundled_mod_jars_skip_binding_and_preserve_client_priority() {
+    let fixture = Fixture::new();
+    let path = "MODS/Rail/车站.JAR";
+    let manifest = serde_json::to_vec(&json!({"name":"fixture-pack","dependencies":{"minecraft":"1.20.1"},
+        "files":[jar_entry(path), jar_entry("mods/client.jar"), jar_entry("mods/base.jar")]})).unwrap();
+    fixture.write_pack(&[
+        ("bundle/modrinth.index.json", &manifest),
+        ("bundle/client-overrides/mods/rail/车站.jar", b"client wins"),
+        ("bundle/overrides/mods/rail/车站.jar", b"ordinary"),
+        ("bundle/client-overrides/mods/client.jar", b"client only"),
+        ("bundle/overrides/mods/base.jar", b"base only"),
+        ("bundle/overrides/mods/other.jar.filepart", b"partial"),
+    ]);
+    let (result, _, _, _) = finish_run(&fixture, None, sink()).await;
+    result.unwrap();
+    let mods = fixture.root.join("versions/fixture-pack/mods");
+    assert_eq!(fs::read(mods.join("rail/车站.jar")).unwrap(), b"client wins");
+    assert_eq!(fs::read(mods.join("client.jar")).unwrap(), b"client only");
+    assert_eq!(fs::read(mods.join("base.jar")).unwrap(), b"base only");
+    assert_eq!(fs::read(mods.join("other.jar.filepart")).unwrap(), b"partial");
+    assert!(!mods.join("other.jar").exists());
+    assert!(!fixture.root.join(".hcmcl-cache/modpack-members").exists());
+}
+
+#[tokio::test]
+async fn only_same_target_mod_jars_leave_the_download_list() {
+    let fixture = Fixture::new();
+    let mut files = vec![jar_entry("mods/local.jar")];
+    for path in ["mods/sub/a.jar", "mods/b.jar", "mods/c.jar", "mods/d.jar", "mods/e.jar", "config/f.jar"] {
+        let mut entry = jar_entry(path);
+        entry["downloads"] = json!(["https://example.invalid/remote.jar"]);
+        files.push(entry);
+    }
+    let manifest = serde_json::to_vec(&json!({"dependencies":{"minecraft":"1.20.1"},"files":files})).unwrap();
+    fixture.write_pack(&[
+        ("bundle/modrinth.index.json", &manifest),
+        ("bundle/overrides/mods/local.jar", b"local"),
+        ("bundle/overrides/mods/a.jar", b"other directory"),
+        ("bundle/overrides/mods/b.jar.filepart", b"partial"),
+        ("bundle/client-overrides/mods/c.jar.disabled", b"disabled"),
+        ("bundle/server-overrides/mods/d.jar", b"server"),
+        ("overrides/mods/e.jar", b"unscoped"),
+        ("bundle/overrides/config/f.jar", b"not a mod"),
+    ]);
+    let plan = plan::plan(&mut fs::File::open(&fixture.archive).unwrap(), "source.mrpack", None).unwrap();
+    let pending = remote::prepare(&plan, &json!({}), Arc::new(Cancel::default())).await.unwrap();
+    assert_eq!(pending.len(), 6);
+}
+
+#[tokio::test]
+async fn corrupt_bundled_jar_aborts_without_download_or_publication() {
+    let fixture = Fixture::new();
+    let manifest = serde_json::to_vec(&json!({"name":"fixture-pack","dependencies":{"minecraft":"1.20.1"},
+        "files":[jar_entry("mods/broken.jar")]})).unwrap();
+    fixture.write_pack(&[("modrinth.index.json", &manifest), ("overrides/mods/broken.jar", b"damaged-jar-content")]);
+    let mut bytes = fs::read(&fixture.archive).unwrap();
+    let start = bytes.windows(b"damaged-jar-content".len()).position(|w| w == b"damaged-jar-content").unwrap();
+    bytes[start] ^= 1;
+    fs::write(&fixture.archive, bytes).unwrap();
+    let (result, ledger, _, _) = finish_run(&fixture, None, sink()).await;
+    let error = result.unwrap_err();
+    assert!(error.contains("读取整合包文件失败"), "{error}");
+    assert!(!ledger.published.load(Ordering::Acquire));
+    assert!(!fixture.root.join("versions/fixture-pack").exists());
+    assert!(!fixture.root.join(".hcmcl-cache/modpack-members").exists());
+    assert!(hidden_stages(&fixture.root).is_empty());
+}
+
+#[tokio::test]
+async fn bundled_curseforge_jar_with_full_path_still_requires_valid_ids() {
+    let fixture = Fixture::new();
+    for id in [i32::MAX as u64 + 1, 42] {
+        let manifest = serde_json::to_vec(&json!({"name":"fixture-pack","minecraft":{"version":"1.20.1"},
+            "files":[{"projectID":12,"fileID":id,"path":"mods/local.jar"}]})).unwrap();
+        fixture.write_pack(&[("manifest.json", &manifest), ("overrides/mods/local.jar", b"local")]);
+        let (result, _, _, _) = finish_run(&fixture, None, sink()).await;
+        if id > i32::MAX as u64 {
+            assert!(result.unwrap_err().contains("2147483647"));
+        } else {
+            result.unwrap();
+            assert_eq!(fs::read(fixture.root.join("versions/fixture-pack/mods/local.jar")).unwrap(), b"local");
+        }
+    }
+}
+
+#[tokio::test]
+async fn bundled_mcbbs_mod_still_checks_local_digest() {
+    let fixture = Fixture::new();
+    let path = "mods/LOCAL.jar";
+    let manifest = serde_json::to_vec(&json!({"name":"fixture-pack","addons":{"game":"1.20.1"},
+        "files":[{"type":"addon","path":path,"hash":"0".repeat(40)}]})).unwrap();
+    fixture.write_pack(&[("mcbbs.packmeta", &manifest), ("overrides/mods/local.jar", b"local")]);
+    let (result, _, _, _) = finish_run(&fixture, None, sink()).await;
+    assert!(result.unwrap_err().contains("sha1 摘要不符"));
+    assert!(!fixture.root.join("versions/fixture-pack").exists());
+}
+
 /// 资源下载安装的整合包要把项目/版本来源写进 instance.json，供「更新」做版本校验。
 #[tokio::test]
 async fn imported_pack_records_source_marker() {
@@ -94,7 +202,84 @@ async fn imported_pack_records_source_marker() {
 }
 
 #[tokio::test]
-async fn cached_vanilla_import_uses_real_receipts_phases_marker_and_object_result() {    let fixture = Fixture::new();
+#[ignore = "manual full import using the user-provided archive and live network"]
+async fn user_supplied_yancheng_pack_completes_full_import() {
+    let archive = PathBuf::from(std::env::var("HCMCL_REAL_PACK_ARCHIVE").expect("archive path"));
+    let root = PathBuf::from(std::env::var("HCMCL_REAL_PACK_ROOT").expect("isolated game root"));
+    fs::create_dir(&root).expect("create isolated game root");
+    // 手动重跑时允许复用同一临时目录下的原版依赖快照，不预置任何整合包成员。
+    if std::env::var_os("HCMCL_REAL_PACK_USE_TEMP_COPY").is_some() {
+        for name in ["assets", "libraries", "versions"] {
+            let source = std::env::temp_dir().join("base-cache").join(name);
+            fs::rename(source,root.join(name)).unwrap();
+        }
+    }
+    let fixture = Fixture { root: fs::canonicalize(&root).unwrap(), archive };
+    let events = Arc::new(Mutex::new(std::collections::VecDeque::<Value>::new()));
+    let printed = Arc::new(Mutex::new((String::new(), -1i64)));
+    let event_copy = events.clone();
+    let printed_copy = printed.clone();
+    let progress: Sink = Arc::new(move |value| {
+        let task = value["task"].as_str().unwrap_or("").to_owned();
+        let percent = value["percent"].as_f64().unwrap_or(0.0).floor() as i64;
+        if let Ok(mut last) = printed_copy.lock() {
+            if last.0 != task || percent >= last.1 + 1 || value["phase"] == "done" {
+                eprintln!("PACK_PROGRESS task={task} percent={percent} bytes={}/{} speed={}",
+                    value["currentBytes"].as_u64().unwrap_or(0),
+                    value["totalBytes"].as_u64().unwrap_or(0),
+                    value["speed"].as_u64().unwrap_or(0));
+                *last = (task, percent);
+            }
+        }
+        if let Ok(mut all) = event_copy.lock() {
+            if all.len() == 20 { all.pop_front(); }
+            all.push_back(value);
+        }
+    });
+    let (key, operation, ledger, source, _) = fixture.active("yancheng-test");
+    let child_operation = operation.clone();
+    let child_ledger = ledger.clone();
+    let child_key = key.clone();
+    let child_progress = progress.clone();
+    let root = fixture.root.clone();
+    let child = tokio::spawn(async move {
+        run(&root, None, &json!({"mode":"normal","communitySource":"auto"}), &child_key, &child_operation, &child_ledger, &child_progress).await
+    });
+    let result = supervise(child, key, operation, ledger.clone(), progress).await;
+    if let Err(error) = &result {
+        let events = events.lock().unwrap();
+        let tail = events.iter().rev().take(20).rev().map(|event| {
+            format!("{} {}% {}/{}B", event["task"].as_str().unwrap_or(""), event["percent"], event["currentBytes"], event["totalBytes"])
+        }).collect::<Vec<_>>().join("\n");
+        panic!("real pack import failed: {error}\nlast progress events:\n{tail}");
+    }
+    assert!(ledger.published.load(Ordering::Acquire));
+    let target = result.unwrap()["versionId"].as_str().unwrap().to_owned();
+    let instance = fixture.root.join("versions").join(&target);
+    assert!(instance.join(format!("{target}.json")).is_file());
+    assert!(instance.join("instance.json").is_file());
+    assert!(source.check(&Cancel::default()).is_err());
+    let mut zip = zip::ZipArchive::new(fs::File::open(&fixture.archive).unwrap()).unwrap();
+    let manifest: Value = serde_json::from_reader(zip.by_name("modrinth.index.json").unwrap()).unwrap();
+    let files = manifest["files"].as_array().unwrap();
+    assert_eq!(files.len(), 29);
+    for file in files {
+        let path = file["path"].as_str().unwrap();
+        let bytes = fs::read(instance.join(path)).unwrap();
+        assert_eq!(file["fileSize"], bytes.len() as u64, "{path}");
+        assert_eq!(file["hashes"]["sha1"], format!("{:x}", Sha1::digest(&bytes)), "{path}");
+        assert_eq!(file["hashes"]["sha512"], format!("{:x}", sha2::Sha512::digest(&bytes)), "{path}");
+    }
+    let mods = instance.join("mods");
+    assert_eq!(fs::read_dir(&mods).unwrap().flatten().filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jar")).count(), 30);
+    assert!(mods.join("Axiom-5.4.2-for-MC1.20.1.jar.filepart").is_file());
+    assert!(hidden_stages(&fixture.root).is_empty());
+    eprintln!("PACK_VERIFIED: 29 manifest files (size/SHA-1/SHA-512), 30 mod JARs, original .filepart, published instance {target}");
+}
+
+#[tokio::test]
+async fn cached_vanilla_import_uses_real_receipts_phases_marker_and_object_result() {
+    let fixture = Fixture::new();
     let (result, ledger, operation, source) = finish_run(&fixture, Some("定制实例".into()), sink()).await;
     assert_eq!(result.unwrap(), json!({"versionId":"定制实例","name":"定制实例"}));
     let target = fixture.root.join("versions/定制实例");
@@ -119,6 +304,29 @@ async fn cached_import_preserves_existing_target_and_closes_source_without_stick
     assert_eq!(fs::read(fixture.root.join("versions/fixture-pack/keep.txt")).unwrap(), b"existing world");
     assert!(!fixture.root.join("versions/fixture-pack/fixture-pack.json").exists()); assert!(hidden_stages(&fixture.root).is_empty());
     assert!(!ledger.unknown.load(Ordering::Acquire)); assert!(ledger.root.lock().unwrap().is_none()); assert!(source.check(&Cancel::default()).is_err());
+}
+
+#[tokio::test]
+async fn failed_import_emits_terminal_progress_with_original_cause() {
+    let fixture = Fixture::new();
+    fixture.file("versions/fixture-pack/keep.txt", b"existing");
+    let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let output = events.clone();
+    let report: Sink = Arc::new(move |event| output.lock().unwrap().push(event));
+    let (result, _, _, _) = finish_run(&fixture, None, report).await;
+    let error = result.unwrap_err();
+    let events = events.lock().unwrap();
+    let terminal = events.iter().find(|event| event["phase"] == "done").expect("terminal progress event");
+    assert_eq!(terminal["percent"], 0.0);
+    assert_eq!(terminal["error"], error);
+}
+
+#[tokio::test]
+async fn url_source_failure_keeps_the_download_diagnostic() {
+    let ledger = Arc::new(Ledger::new());
+    let operation = Arc::new(Operation::new());
+    let error = record_url_result(&ledger, &operation, Err("cdn.example: connection timed out".into())).await.unwrap_err();
+    assert_eq!(error, "整合包来源下载失败：cdn.example: connection timed out");
 }
 
 #[tokio::test]

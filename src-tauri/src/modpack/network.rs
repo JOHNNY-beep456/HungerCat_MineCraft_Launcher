@@ -1,8 +1,11 @@
 //! 整合包归档下载：逐跳校验 HTTPS 与 DNS，禁用代理和自动重定向。
-use crate::downloads::{buffer_download_chunk, flush_download_buffer, DOWNLOAD_CHUNK_BUFFER, Cancel};
+use crate::downloads::{buffer_download_chunk, flush_download_buffer, DOWNLOAD_CHUNK_BUFFER, SMALL_MEMBER_LIMIT, Cancel};
 use sha2::{Digest, Sha256};
-use std::{net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr}, sync::Arc, time::Duration};
+use std::{collections::VecDeque, net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr}, sync::{Arc,Mutex}, time::Duration};
 use tokio::time::{Instant, timeout, timeout_at};
+
+mod ranges;
+pub(super) use ranges::download_member;
 
 type Result<T> = std::result::Result<T, String>;
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -13,6 +16,16 @@ const TOTAL_TIMEOUT: Duration = Duration::from_secs(180);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DNS_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub(super) async fn acquire_slot(
+    slots: &Arc<tokio::sync::Semaphore>, cancel: &Cancel,
+) -> Result<tokio::sync::OwnedSemaphorePermit> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err("整合包下载已取消".into()),
+        permit = slots.clone().acquire_owned() => permit.map_err(|_| "整合包下载并发器已关闭".into()),
+    }
+}
 
 #[derive(Clone, Debug)]
 struct ValidatedAddresses(Vec<SocketAddr>);
@@ -190,13 +203,44 @@ async fn resolve_with_limits(resolver: &Resolver, host: &str, port: u16, deadlin
     }
 }
 
-fn build_client(url: &reqwest::Url, addresses: &ValidatedAddresses, remaining: Duration) -> Result<reqwest::Client> {
+// 每一跳仍先解析、校验全部地址。只有来源和完整地址列表一致时，才复用本次导入的连接。
+#[derive(Default)]
+pub(super) struct ClientPool(Mutex<VecDeque<PinnedClient>>);
+struct PinnedClient {
+    origin: url::Origin,
+    ranged: bool,
+    addresses: Vec<SocketAddr>,
+    client: reqwest::Client,
+}
+impl ClientPool {
+    fn client(&self, url: &reqwest::Url, addresses: &ValidatedAddresses, ranged: bool) -> Result<reqwest::Client> {
+        const MAX_ORIGINS: usize = 8;
+        let origin = url.origin();
+        let mut pool = self.0.lock().map_err(|_| "无法初始化整合包下载网络")?;
+        let previous = pool.iter().position(|entry| entry.origin == origin && entry.ranged == ranged);
+        if let Some(entry) = previous.and_then(|index| pool.remove(index)) {
+            if entry.addresses == addresses.0 {
+                let client = entry.client.clone();
+                pool.push_front(entry);
+                return Ok(client);
+            }
+        }
+        let client = build_client(url, addresses, ranged)?;
+        pool.push_front(PinnedClient { origin, ranged, addresses:addresses.0.clone(), client:client.clone() });
+        pool.truncate(MAX_ORIGINS);
+        Ok(client)
+    }
+}
+
+fn build_client(url: &reqwest::Url, addresses: &ValidatedAddresses, ranged: bool) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(CONNECT_TIMEOUT.min(remaining))
-        .timeout(remaining.max(Duration::from_millis(1)))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .pool_max_idle_per_host(8)
         .user_agent("HCMCL-Tauri/0.7.6");
+    // 分段使用独立连接，避免一条慢连接拖住所有并发的 HTTP/2 流。普通请求仍可复用 HTTP/2。
+    if ranged { builder = builder.http1_only(); }
     if url.host_str().and_then(literal_ip).is_none() {
         let host = url.host_str().ok_or("下载地址缺少主机")?;
         builder = builder.resolve_to_addrs(host, &addresses.0);
@@ -204,10 +248,14 @@ fn build_client(url: &reqwest::Url, addresses: &ValidatedAddresses, remaining: D
     builder.build().map_err(|_| "无法初始化整合包下载网络".to_owned())
 }
 
-async fn send_with_deadline(client: &reqwest::Client, url: reqwest::Url, deadline: Instant, cancel: &Cancel) -> Result<reqwest::Response> {
+async fn send_with_deadline(client: &reqwest::Client, url: reqwest::Url, deadline: Instant, cancel: &Cancel, range: Option<(u64,u64)>) -> Result<reqwest::Response> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() { return Err("整合包下载总时限已到".into()); }
-    let request = client.get(url);
+    let mut request = client.get(url).timeout(remaining);
+    if let Some((start, end)) = range {
+        request = request.header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+            .header(reqwest::header::ACCEPT_ENCODING, "identity");
+    }
     tokio::select! {
         _ = cancel.cancelled() => Err("整合包下载已取消".into()),
         _ = timeout_at(deadline, std::future::pending::<()>()) => Err("整合包下载总时限已到".into()),
@@ -215,20 +263,22 @@ async fn send_with_deadline(client: &reqwest::Client, url: reqwest::Url, deadlin
     }
 }
 
-async fn download_attempt(
+pub(super) enum Output<'a> {
+    File(&'a mut tokio::fs::File),
+    Memory(&'a mut Vec<u8>),
+}
+
+// 整包、完整成员及各个分段都经由此处检查每跳的 DNS、地址、协议与重定向授权。
+async fn open_response(
     raw_url: &str,
-    file: &mut tokio::fs::File,
-    cancel: Arc<Cancel>,
-    progress: Arc<dyn Fn(u64, Option<u64>) + Send + Sync>,
-    resolver: Resolver,
-    max_bytes: u64,
-) -> Result<(u64, String)> {
-    if max_bytes == 0 || max_bytes > MAX_BYTES { return Err("整合包下载大小上限必须在 1 字节到 2 GiB 之间".into()); }
-    let max_bytes = MAX_BYTES.min(max_bytes);
-    let started = Instant::now();
-    let deadline = started + TOTAL_TIMEOUT;
+    cancel: &Cancel,
+    resolver: &Resolver,
+    pool: &ClientPool,
+    deadline: Instant,
+    range: Option<(u64, u64)>,
+) -> Result<reqwest::Response> {
     let mut current = parse_url(raw_url, resolver.test_http_for("fixture.invalid"))?;
-    let mut response = None;
+    let mut confirm = false;
     for hop in 0..=MAX_REDIRECTS {
         cancel.check()?;
         let test_http = resolver.test_http_for(current.host_str().unwrap_or_default());
@@ -236,11 +286,11 @@ async fn download_attempt(
         current = parse_url(current.as_str(), test_http)?;
         let host = current.host_str().ok_or("下载地址缺少主机")?.to_string();
         let port = current.port_or_known_default().ok_or("下载端口无效")?;
-        let addresses = resolve_with_limits(&resolver, &host, port, deadline, &cancel).await?;
+        let addresses = resolve_with_limits(resolver, &host, port, deadline, cancel).await?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() { return Err("整合包下载总时限已到".into()); }
-        let client = build_client(&current, &addresses, remaining)?;
-        let reply = send_with_deadline(&client, current.clone(), deadline, &cancel).await?;
+        let client = pool.client(&current, &addresses, range.is_some())?;
+        let reply = send_with_deadline(&client, current.clone(), deadline, cancel, range).await?;
         if reply.status().is_redirection() {
             if hop == MAX_REDIRECTS { return Err("整合包下载重定向次数超过上限".into()); }
             let location = reply.headers().get(reqwest::header::LOCATION)
@@ -250,17 +300,35 @@ async fn download_attempt(
             if next.scheme() != "https" && !(resolver.test_http_for(next.host_str().unwrap_or_default()) && next.scheme() == "http") {
                 return Err("整合包重定向不得降级到非 HTTPS".into());
             }
-            current = parse_url(next.as_str(), resolver.test_http_for(next.host_str().unwrap_or_default()))?;
+            let next = parse_url(next.as_str(), resolver.test_http_for(next.host_str().unwrap_or_default()))?;
+            confirm |= matches!(current.host_str(), Some("mod.mcimirror.top" | "cdn.modrinth.com" | "api.modrinth.com"));
+            if confirm && !crate::catalog::confirm_redirect(&current, &next, Some(cancel)).await? {
+                return Err("社区资源重定向未获确认".into());
+            }
+            current = next;
             drop(reply);
             continue;
         }
-        if reply.status().as_u16() != 200 {
-            return Err(format!("整合包下载 HTTP {}", reply.status().as_u16()));
-        }
-        response = Some(reply);
-        break;
+        return Ok(reply);
     }
-    let mut response = response.ok_or("整合包下载没有成功响应")?;
+    Err("整合包下载没有成功响应".into())
+}
+
+async fn download_attempt(
+    raw_url: &str,
+    output: &mut Output<'_>,
+    cancel: Arc<Cancel>,
+    progress: Arc<dyn Fn(u64, Option<u64>) + Send + Sync>,
+    resolver: &Resolver,
+    pool: &ClientPool,
+    max_bytes: u64,
+) -> Result<(u64, String)> {
+    if max_bytes == 0 || max_bytes > MAX_BYTES { return Err("整合包下载大小上限必须在 1 字节到 2 GiB 之间".into()); }
+    let deadline = Instant::now() + TOTAL_TIMEOUT;
+    let mut response = open_response(raw_url, &cancel, resolver, pool, deadline, None).await?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(format!("整合包下载 HTTP {}", response.status().as_u16()));
+    }
     let declared = response.content_length();
     if declared.is_some_and(|length| length > max_bytes) {
         return Err(if max_bytes == MAX_BYTES { "整合包下载超过 2 GiB 上限".into() } else { format!("整合包下载超过 {max_bytes} 字节上限") });
@@ -268,7 +336,7 @@ async fn download_attempt(
     progress(0, declared);
     let mut received = 0u64;
     let mut digest = Sha256::new();
-    let mut pending: Vec<u8> = Vec::with_capacity(DOWNLOAD_CHUNK_BUFFER);
+    let mut pending = Vec::with_capacity(max_bytes.min(DOWNLOAD_CHUNK_BUFFER as u64) as usize);
     loop {
         cancel.check()?;
         if Instant::now() >= deadline { return Err("整合包下载总时限已到".into()); }
@@ -286,19 +354,27 @@ async fn download_attempt(
         }
         cancel.check()?;
         // 写入期间不 select 取消/超时：先等 Tokio File 的后台写和 flush 真正结束。
-        buffer_download_chunk(file, &mut pending, &chunk).await.map_err(|_| "整合包下载写入失败")?;
+        match output {
+            Output::File(file) => buffer_download_chunk(*file, &mut pending, &chunk).await.map_err(|_| "整合包下载写入失败")?,
+            Output::Memory(_) => pending.extend_from_slice(&chunk),
+        }
         digest.update(&chunk);
         received = next;
         progress(received, declared);
         cancel.check()?;
         if Instant::now() >= deadline { return Err("整合包下载总时限已到".into()); }
     }
-    flush_download_buffer(file, &mut pending).await.map_err(|_| "整合包下载刷新落盘失败")?;
     if declared.is_some_and(|length| length != received) {
         return Err("整合包实际下载长度与 Content-Length 不符".into());
     }
-    // 等待底层文件句柄同步收尾，不让调用方在写操作仍 pending 时删除临时文件。
-    file.sync_all().await.map_err(|_| "整合包下载文件同步失败")?;
+    match output {
+        Output::File(file) => {
+            // 等待底层文件句柄同步收尾，不让调用方在写操作仍 pending 时删除临时文件。
+            flush_download_buffer(*file,&mut pending).await.map_err(|_| "整合包下载刷新落盘失败")?;
+            file.sync_all().await.map_err(|_| "整合包下载文件同步失败")?;
+        }
+        Output::Memory(bytes) => **bytes = pending,
+    }
     cancel.check()?;
     if Instant::now() >= deadline { return Err("整合包下载总时限已到".into()); }
     let sha256 = format!("{:x}", digest.finalize());
@@ -316,23 +392,30 @@ fn retryable(message: &str) -> bool {
     }
     message.contains("连接失败") || message.contains("连接超时")
         || message.contains("读取失败") || message.contains("读取超过")
-        || message.contains("DNS 查询超时")
+        || message.contains("DNS 查询超时") || message.contains("分段读取失败")
+        || message.contains("Incomplete modpack download range")
 }
 
 /// 单次失败不再直接上报：整合包同样是「堵塞就换口气再试」，但重试绝不续写上一次的响应体。
 async fn download_with_resolver(
     raw_url: &str,
-    file: &mut tokio::fs::File,
+    mut output: Output<'_>,
     cancel: Arc<Cancel>,
     progress: Arc<dyn Fn(u64, Option<u64>) + Send + Sync>,
     resolver: Resolver,
     max_bytes: u64,
+    pool: &ClientPool,
 ) -> Result<(u64, String)> {
+    if matches!(output, Output::Memory(_)) && max_bytes > SMALL_MEMBER_LIMIT {
+        return Err(crate::downloads::SMALL_MEMBER_TOO_LARGE.into());
+    }
     let mut last = String::new();
     for attempt in 0..ARCHIVE_ATTEMPTS {
         if attempt > 0 {
-            tokio::io::AsyncSeekExt::seek(&mut *file, std::io::SeekFrom::Start(0)).await.map_err(|_| "整合包下载暂存定位失败".to_owned())?;
-            file.set_len(0).await.map_err(|_| "整合包下载暂存重置失败".to_owned())?;
+            if let Output::File(file) = &mut output {
+                tokio::io::AsyncSeekExt::seek(&mut **file, std::io::SeekFrom::Start(0)).await.map_err(|_| "整合包下载暂存定位失败".to_owned())?;
+                file.set_len(0).await.map_err(|_| "整合包下载暂存重置失败".to_owned())?;
+            }
             progress(0, None);
             let pause = tokio::time::sleep(Duration::from_millis(800));
             tokio::select! {
@@ -341,7 +424,7 @@ async fn download_with_resolver(
             }
             cancel.check()?;
         }
-        match download_attempt(raw_url, &mut *file, cancel.clone(), progress.clone(), resolver.clone(), max_bytes).await {
+        match download_attempt(raw_url, &mut output, cancel.clone(), progress.clone(), &resolver, pool, max_bytes).await {
             Ok(done) => return Ok(done),
             Err(error) => {
                 cancel.check()?;
@@ -361,22 +444,29 @@ pub(super) async fn download(
     cancel: Arc<Cancel>,
     progress: Arc<dyn Fn(u64, Option<u64>) + Send + Sync>,
 ) -> Result<(u64, String)> {
-    download_limited(url, file, cancel, progress, MAX_BYTES).await
+    download_limited(url, Output::File(file), cancel, progress, MAX_BYTES, &ClientPool::default()).await
 }
 
 /// 整合包成员可使用更小上限；上限无效时不解析地址、不联网也不写文件。
 pub(super) async fn download_limited(
     url: &str,
-    file: &mut tokio::fs::File,
+    output: Output<'_>,
     cancel: Arc<Cancel>,
     progress: Arc<dyn Fn(u64, Option<u64>) + Send + Sync>,
     max_bytes: u64,
+    pool: &ClientPool,
 ) -> Result<(u64, String)> {
-    download_with_resolver(url, file, cancel, progress, Resolver::production(), max_bytes).await
+    let resolver = Resolver::production();
+    #[cfg(test)]
+    let resolver = TEST_RESOLVER.try_with(Clone::clone).unwrap_or(resolver);
+    download_with_resolver(url, output, cancel, progress, resolver, max_bytes, pool).await
 }
 
 #[cfg(test)]
-mod tests {
+tokio::task_local! { static TEST_RESOLVER: Resolver; }
+
+#[cfg(test)]
+pub(super) mod tests {
     use super::*;
     use std::{io::{Read, Write}, net::TcpListener, sync::atomic::AtomicUsize, thread};
 
@@ -407,6 +497,41 @@ mod tests {
         let mixed = [good[0], "127.0.0.1:443".parse().unwrap()];
         assert!(mixed.iter().any(|addr| !public_ip(addr.ip())), "DNS 答案必须整体拒绝，不能只挑公网地址");
         assert!(resolve_public("127.0.0.1", 443).await.is_err());
+    }
+
+    pub(in crate::modpack) async fn with_member_resolver(port:u16, work: impl std::future::Future<Output = ()>) -> usize {
+        let resolutions = Arc::new(AtomicUsize::new(0));
+        let resolver = Resolver { test_dialer: Some(TestDialer {
+            host: "fixture.invalid".into(), addresses: vec![SocketAddr::from(([127, 0, 0, 1], port))],
+            resolutions: resolutions.clone(),
+        }) };
+        TEST_RESOLVER.scope(resolver, work).await;
+        resolutions.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub(in crate::modpack) async fn with_member_responses<F: std::future::Future<Output = ()>>(bodies: Vec<Vec<u8>>, work: impl FnOnce(u16) -> F) -> Vec<String> {
+        let (port, server) = local_server(bodies.into_iter().map(|body| (200, vec![], body)).collect());
+        with_member_resolver(port,work(port)).await;
+        server.join().unwrap()
+    }
+
+    #[test]
+    fn pinned_client_entries_follow_origin_and_validated_addresses() {
+        let pool = ClientPool::default();
+        let origin = reqwest::Url::parse("https://fixture.invalid/a").unwrap();
+        let first = ValidatedAddresses(vec!["1.1.1.1:443".parse().unwrap()]);
+        let second = ValidatedAddresses(vec!["8.8.8.8:443".parse().unwrap()]);
+        pool.client(&origin,&first,false).unwrap();
+        pool.client(&origin.join("/b").unwrap(),&first,false).unwrap();
+        assert_eq!(pool.0.lock().unwrap().len(),1);
+        pool.client(&origin,&second,false).unwrap();
+        pool.client(&origin.join("https://another.invalid/b").unwrap(),&first,false).unwrap();
+        pool.client(&origin,&second,true).unwrap();
+        let clients = pool.0.lock().unwrap();
+        assert_eq!(clients.len(),3);
+        assert!(clients[0].ranged);
+        assert_eq!(clients[2].origin,origin.origin());
+        assert_eq!(clients[2].addresses,second.0);
     }
 
     fn local_server(responses: Vec<(u16, Vec<(String, String)>, Vec<u8>)>) -> (u16, thread::JoinHandle<Vec<String>>) {
@@ -457,8 +582,8 @@ mod tests {
         let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
         let capture = updates.clone();
         let result = download_with_resolver(
-            &format!("http://fixture.invalid:{port}/start"), &mut file, Arc::new(Cancel::default()),
-            Arc::new(move |bytes, total| capture.lock().unwrap().push((bytes, total))), resolver, MAX_BYTES,
+            &format!("http://fixture.invalid:{port}/start"), Output::File(&mut file), Arc::new(Cancel::default()),
+            Arc::new(move |bytes, total| capture.lock().unwrap().push((bytes, total))), resolver, MAX_BYTES, &ClientPool::default(),
         ).await.unwrap();
         drop(file);
         let requests = server.join().unwrap();
@@ -485,8 +610,8 @@ mod tests {
             let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
             let capture = updates.clone();
             let result = download_with_resolver(
-                &format!("http://fixture.invalid:{port}/limited"), &mut file, Arc::new(Cancel::default()),
-                Arc::new(move |bytes, total| capture.lock().unwrap().push((bytes, total))), resolver, 4,
+                &format!("http://fixture.invalid:{port}/limited"), Output::File(&mut file), Arc::new(Cancel::default()),
+                Arc::new(move |bytes, total| capture.lock().unwrap().push((bytes, total))), resolver, 4, &ClientPool::default(),
             ).await;
             drop(file);
             let requests = server.join().unwrap();
@@ -520,16 +645,23 @@ mod tests {
         for limit in [0, MAX_BYTES + 1] {
             let capture = updates.clone();
             let result = download_with_resolver(
-                "http://fixture.invalid:1/unused", &mut file, Arc::new(Cancel::default()),
-                Arc::new(move |_, _| { capture.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }), resolver.clone(), limit,
+                "http://fixture.invalid:1/unused", Output::File(&mut file), Arc::new(Cancel::default()),
+                Arc::new(move |_, _| { capture.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }), resolver.clone(), limit, &ClientPool::default(),
             ).await;
             assert!(result.unwrap_err().contains("大小上限必须"));
             let result = download_limited(
-                "地址不应被解析", &mut file, Arc::new(Cancel::default()),
-                Arc::new(|_, _| panic!("无效上限不得产生进度")), limit,
+                "地址不应被解析", Output::File(&mut file), Arc::new(Cancel::default()),
+                Arc::new(|_, _| panic!("无效上限不得产生进度")), limit, &ClientPool::default(),
             ).await;
             assert!(result.unwrap_err().contains("大小上限必须"));
         }
+        let mut bytes = Vec::new();
+        let result = download_with_resolver(
+            "http://fixture.invalid:1/unused", Output::Memory(&mut bytes), Arc::new(Cancel::default()),
+            Arc::new(|_,_| panic!("内存上限无效时不能发出进度")), resolver, SMALL_MEMBER_LIMIT + 1, &ClientPool::default(),
+        ).await;
+        assert!(result.unwrap_err().contains("内存暂存上限"));
+        assert!(bytes.is_empty());
         drop(file);
         let written = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();

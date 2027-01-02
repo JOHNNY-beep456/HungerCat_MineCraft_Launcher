@@ -81,19 +81,9 @@ export function useHomepageData({
   /** 首次挂载标记：installed:list 全量扫描较重，首次延后到首屏空闲再跑（见下方 effect）。 */
   const installedFirstRun = useRef(true)
 
-  /** 内存轮询的存活标记：组件卸载后不再 setState。 */
-  const memAliveRef = useRef(true)
-  useEffect(
-    () => () => {
-      memAliveRef.current = false
-    },
-    []
-  )
-  const refreshMemory = useCallback((): void => {
-    void window.api.system.memory().then(
-      (m) => memAliveRef.current && setMemInfo(m),
-      () => memAliveRef.current && setMemInfo(null)
-    )
+  const refreshMemory = useCallback(async (current: () => boolean): Promise<void> => {
+    const info = await window.api.system.memory().catch(() => null)
+    if (current()) setMemInfo(info)
   }, [])
 
   /* ---------------- 数据装载 ---------------- */
@@ -116,7 +106,6 @@ export function useHomepageData({
         /* 取不到版本号不影响主页运行 */
       }
     })()
-    refreshMemory()
     return () => {
       alive = false
     }

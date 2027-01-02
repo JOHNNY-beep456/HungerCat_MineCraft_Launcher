@@ -62,7 +62,10 @@ fn report(app: &AppHandle, message: &str) {
     let _ = crate::debug::append(app, "warn", "window", message);
     if let Some(window) = app.get_webview_window("main") {
         // 失败时保留恢复入口；此提示由关窗/托盘动作触发，不含路径或账号。
+        let _ = window.unminimize();
         let _ = window.show();
+        #[cfg(windows)]
+        crate::hardware_accel::sync_main_visibility(&window);
         app.dialog().message(message)
             .title(text(&language, "关闭启动器", "關閉啟動器", "Close launcher"))
             .kind(MessageDialogKind::Warning).parent(&window).show(|_| {});
@@ -76,6 +79,8 @@ fn restore_result(app: &AppHandle) -> Result<()> {
     let window = current(app, &stamp(&window)?)?;
     window.unminimize().map_err(|_| unavailable("zh-CN"))?;
     window.show().map_err(|_| unavailable("zh-CN"))?;
+    #[cfg(windows)]
+    crate::hardware_accel::sync_main_visibility(&window);
     window.set_focus().map_err(|_| unavailable("zh-CN"))?;
     Ok(())
 }
@@ -124,7 +129,10 @@ fn keep_in_background(app: &AppHandle, identity: &str, language: &str) -> Result
     ensure_tray(app, language)?;
     tray_recoverable(app, language)?;
     if app.state::<Arc<State>>().exiting.load(Ordering::Acquire) { return Ok(()); }
-    window.hide().map_err(|_| unavailable(language))
+    window.hide().map_err(|_| unavailable(language))?;
+    #[cfg(windows)]
+    crate::hardware_accel::sync_main_visibility(&window);
+    Ok(())
 }
 
 pub(crate) fn sync_preferences(app: &AppHandle) {

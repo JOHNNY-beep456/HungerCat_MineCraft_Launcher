@@ -12,7 +12,6 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -20,6 +19,8 @@ use crate::{desktop, install_lock::{acquire, acquire_blocking}, storage::Storage
 
 pub(crate) mod update;
 pub(crate) mod install;
+mod community;
+pub(crate) use community::CommunitySource;
 mod mod_metadata;
 mod offline_translate;
 
@@ -647,7 +648,7 @@ fn pack_download_allowed(settings: &Value) -> Result<()> {
     Ok(())
 }
 
-fn pack_curseforge_ids(project_id: u64, file_id: u64) -> Result<()> {
+pub(crate) fn pack_curseforge_ids(project_id: u64, file_id: u64) -> Result<()> {
     if project_id == 0 || file_id == 0 || project_id > i32::MAX as u64 || file_id > i32::MAX as u64 {
         return Err("CurseForge 项目和文件 ID 必须在 1 到 2147483647 之间".into());
     }
@@ -767,7 +768,7 @@ pub(crate) async fn prepare_pack_modrinth(file_url: &str, original_filename: &st
 #[derive(Debug)]
 enum ExportChunk { Data(Vec<u8>), Finish }
 
-// 抽出同步 sink 以便夹具能阻塞真实 write；正式实现只接收宿主已经安全打开的 File。
+// 导出只写宿主预先打开的文件；整合包小成员也可用受大小限制的私有缓冲区。
 trait ExportSink: Write {
     fn prepare(&mut self) -> Result<()>;
     fn sync_export(&mut self) -> Result<()>;
@@ -786,11 +787,23 @@ impl ExportSink for File {
     fn sync_export(&mut self) -> Result<()> { self.sync_all().map_err(|_| "提交资源导出文件失败".into()) }
 }
 
-fn export_writer<S: ExportSink>(mut output: S, bound: BoundDownload, mut chunks: tokio::sync::mpsc::Receiver<ExportChunk>, cancel: Arc<crate::downloads::Cancel>, progress: Arc<dyn Fn(u64, u64) + Send + Sync>) -> Result<u64> {
+impl ExportSink for Vec<u8> {
+    fn prepare(&mut self) -> Result<()> {
+        if !self.is_empty() { return Err("成员暂存必须为空 / 成員暫存必須為空 / The modpack file buffer must be empty".into()); }
+        Ok(())
+    }
+    fn sync_export(&mut self) -> Result<()> { Ok(()) }
+}
+
+fn export_writer<S: ExportSink>(output: S, bound: BoundDownload, chunks: tokio::sync::mpsc::Receiver<ExportChunk>, cancel: Arc<crate::downloads::Cancel>, progress: Arc<dyn Fn(u64, u64) + Send + Sync>) -> Result<u64> {
+    write_verified(output,bound,chunks,cancel,progress).map(|(size,_)| size)
+}
+
+fn write_verified<S: ExportSink>(mut output: S, bound: BoundDownload, mut chunks: tokio::sync::mpsc::Receiver<ExportChunk>, cancel: Arc<crate::downloads::Cancel>, progress: Arc<dyn Fn(u64, u64) + Send + Sync>) -> Result<(u64,S)> {
     cancel.check()?;
     output.prepare()?;
-    let mut sha1 = Sha1::new();
-    let mut sha512 = Sha512::new();
+    let mut sha1 = bound.sha1.as_ref().map(|_| Sha1::new());
+    let mut sha512 = bound.sha512.as_ref().map(|_| Sha512::new());
     let mut received = 0u64;
     let mut last_progress = Instant::now();
     progress(0, bound.size);
@@ -803,8 +816,8 @@ fn export_writer<S: ExportSink>(mut output: S, bound: BoundDownload, mut chunks:
                 if received > bound.size || received > FILE_CAP { return Err("资源导出超过官方声明大小".into()); }
                 output.write_all(&bytes).map_err(|_| "写入资源导出文件失败")?;
                 cancel.check()?;
-                sha1.update(&bytes);
-                sha512.update(&bytes);
+                if let Some(hash) = &mut sha1 { hash.update(&bytes); }
+                if let Some(hash) = &mut sha512 { hash.update(&bytes); }
                 if last_progress.elapsed() >= Duration::from_millis(100) {
                     progress(received, bound.size);
                     last_progress = Instant::now();
@@ -815,37 +828,66 @@ fn export_writer<S: ExportSink>(mut output: S, bound: BoundDownload, mut chunks:
     }
     cancel.check()?;
     if received != bound.size { return Err("资源导出未达到官方声明大小".into()); }
-    let actual_sha1 = format!("{:x}", sha1.finalize());
-    let actual_sha512 = format!("{:x}", sha512.finalize());
-    if bound.sha1.as_deref().is_some_and(|value| value != actual_sha1) { return Err("资源导出 SHA-1 校验失败".into()); }
-    if bound.sha512.as_deref().is_some_and(|value| value != actual_sha512) { return Err("资源导出 SHA-512 校验失败".into()); }
+    if sha1.map(|hash| format!("{:x}", hash.finalize())) != bound.sha1 { return Err("资源导出 SHA-1 校验失败".into()); }
+    if sha512.map(|hash| format!("{:x}", hash.finalize())) != bound.sha512 { return Err("资源导出 SHA-512 校验失败".into()); }
     output.flush().map_err(|_| "刷新资源导出文件失败")?;
     cancel.check()?;
     output.sync_export()?;
     cancel.check()?;
     progress(received, bound.size);
-    drop(output);
-    Ok(received)
+    Ok((received,output))
 }
 
 /// 独占宿主传入的现有 inode；返回前等待所有同步写入、sync 和关闭完成，不创建或替换路径。
-pub(crate) async fn write_export_download(bound: BoundDownload, file: File, cancel: Arc<crate::downloads::Cancel>, progress: Arc<dyn Fn(u64, u64) + Send + Sync>) -> Result<u64> {
-    validate_export_bound(&bound, None)?;
-    cancel.check()?;
+pub(crate) async fn write_export_download(bound: BoundDownload, mut file: File, cancel: Arc<crate::downloads::Cancel>, progress: Arc<dyn Fn(u64, u64) + Send + Sync>, source: CommunitySource) -> Result<u64> {
+    // 重试只操作本次已验证为空的同一文件，不能重新按路径打开。官方元数据始终不变。
+    export_to(&bound, cancel, progress, source, |index| {
+        if index == 0 {
+            file.prepare()?;
+        } else {
+            file.set_len(0).map_err(|_| "重置资源暂存失败")?;
+        }
+        // set_len 不会重置 Windows 文件句柄的游标，重试前必须显式回到文件开头。
+        file.seek(SeekFrom::Start(0)).map_err(|_| "定位资源暂存失败")?;
+        file.try_clone().map_err(|_| "无法获取资源写入句柄".to_owned())
+    }).await.map(|(size,_)| size)
+}
+
+pub(crate) async fn read_small_pack_member(bound: &BoundDownload, cancel: Arc<crate::downloads::Cancel>, progress: Arc<dyn Fn(u64,u64)+Send+Sync>, source: CommunitySource) -> Result<Vec<u8>> {
+    if bound.size > crate::downloads::SMALL_MEMBER_LIMIT { return Err(crate::downloads::SMALL_MEMBER_TOO_LARGE.into()); }
+    export_to(bound,cancel,progress,source,|_| Ok(Vec::with_capacity(bound.size as usize))).await.map(|(_,bytes)| bytes)
+}
+
+async fn export_to<S: ExportSink + Send + 'static>(bound: &BoundDownload, cancel: Arc<crate::downloads::Cancel>, progress: Arc<dyn Fn(u64,u64)+Send+Sync>, source: CommunitySource, mut open: impl FnMut(usize) -> Result<S>) -> Result<(u64,S)> {
+    validate_export_bound(bound, None)?;
+    let mut last = String::new();
+    for (index, url) in source.candidates(std::slice::from_ref(&bound.url)).iter().enumerate() {
+        cancel.check()?;
+        let writer = open(index)?;
+        match export_attempt(bound, url, writer, cancel.clone(), progress.clone()).await {
+            Ok(done) => return Ok(done),
+            Err(error) if cancel.check().is_err() => return Err(error),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+async fn export_attempt<S: ExportSink + Send + 'static>(bound: &BoundDownload, url: &str, file: S, cancel: Arc<crate::downloads::Cancel>, progress: Arc<dyn Fn(u64, u64) + Send + Sync>) -> Result<(u64,S)> {
     let client = transfer_client()?;
     let (sender, receiver) = tokio::sync::mpsc::channel(8);
     let expected = bound.clone();
     let writer_cancel = cancel.clone();
-    let worker = tokio::task::spawn_blocking(move || export_writer(file, expected, receiver, writer_cancel, progress));
+    let worker = tokio::task::spawn_blocking(move || write_verified(file, expected, receiver, writer_cancel, progress));
     let transfer: Result<()> = async {
         let mut response = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err("导出下载已取消".into()),
             _ = sender.closed() => return Err("资源导出写入任务已停止".into()),
-            response = client.get(&bound.url).timeout(Duration::from_secs(180)).send() => response.map_err(|_| "资源导出连接失败，请检查网络与证书")?,
+            response = client.get(url).timeout(Duration::from_secs(180)).send() => response.map_err(|_| "资源导出连接失败，请检查网络与证书")?,
         };
         if response.status().is_redirection() {
-            let start = Url::parse(&bound.url).map_err(|_| "资源导出地址无效")?;
+            let start = Url::parse(url).map_err(|_| "资源导出地址无效")?;
             response = follow_redirects(client, response, &start, Some(cancel.as_ref())).await?;
             cancel.check()?;
         }
@@ -877,14 +919,14 @@ pub(crate) async fn write_export_download(bound: BoundDownload, file: File, canc
             sent = sender.send(ExportChunk::Finish) => sent.map_err(|_| "资源导出写入任务已停止".to_owned()),
         }
     }.await;
-    if transfer.is_err() { cancel.stop(); }
+    // 关闭本次通道即可结束 writer。单个 CDN 出错不应取消整个安装任务。
     drop(sender);
-    // 无条件等待，不能以 select/abort 提前释放 PreparedSave；worker 返回时 File 已真实关闭。
+    // 无条件等待写入结束。成功时交还缓冲区或文件，文件由 write_export_download 在返回前关闭。
     let written = worker.await.map_err(|_| "资源导出写入任务异常".to_owned())?;
     transfer?;
-    let count = written?;
+    let done = written?;
     cancel.check()?;
-    Ok(count)
+    Ok(done)
 }
 
 fn hash_matches(path: &Path, expected: &BoundDownload) -> Result<()> {
@@ -940,10 +982,24 @@ fn redirect_location(current: &Url, location: &str) -> Result<Url> {
 }
 
 /// 同一个目标主机本次运行只问一次；用户拒绝时返回带目标主机的错误，说明为什么停下。
-async fn confirm_redirect(from: &Url, to: &Url, cancel: Option<&crate::downloads::Cancel>) -> Result<bool> {
+pub(crate) async fn confirm_redirect(from: &Url, to: &Url, cancel: Option<&crate::downloads::Cancel>) -> Result<bool> {
     let host = to.host_str().ok_or("资源下载重定向目标缺少主机")?.to_ascii_lowercase();
+    // 并发成员常在同一时间被重定向到同一 CDN。排队等前一个确认后再查授权，避免叠加弹窗。
+    static PROMPT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    if let Some(token) = cancel { token.check()?; }
+    if REDIRECT_APPROVED.lock().map(|set| set.contains(&host)).unwrap_or(false) { return Ok(true); }
+    let _guard = match cancel {
+        Some(token) => tokio::select! { biased; _ = token.cancelled() => return Err("下载已取消".into()), lock = PROMPT.lock() => lock },
+        None => PROMPT.lock().await,
+    };
+    if let Some(token) = cancel { token.check()?; }
     if REDIRECT_APPROVED.lock().map(|set| set.contains(&host)).unwrap_or(false) { return Ok(true); }
     let approved = ask_redirect(from, to, cancel).await?;
+    // 仅真实对话框中的明确拒绝会停止任务。无窗口时拒绝该跳，仍可试其它原始地址。
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if !approved && REDIRECT_APP.get().is_some() {
+        if let Some(cancel) = cancel { cancel.stop(); }
+    }
     if approved { if let Ok(mut set) = REDIRECT_APPROVED.lock() { set.insert(host); } }
     Ok(approved)
 }
@@ -984,8 +1040,15 @@ async fn follow_redirects(client: &Client, mut response: reqwest::Response, star
         if !confirm_redirect(&current, &next, cancel).await? {
             return Err(format!("资源下载返回 HTTP {code}：重定向到 {} 后未获确认，已停止", next.host_str().unwrap_or("?")));
         }
-        response = client.get(next.clone()).timeout(Duration::from_secs(30)).send().await
-            .map_err(|_| "资源下载连接失败，请检查网络与证书".to_owned())?;
+        let request = client.get(next.clone()).timeout(Duration::from_secs(30)).send();
+        response = match cancel {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => return Err("下载已取消".into()),
+                result = request => result,
+            },
+            None => request.await,
+        }.map_err(|_| "资源下载连接失败，请检查网络与证书".to_owned())?;
         current = next;
     }
     Err("资源下载重定向次数过多".into())
@@ -2456,6 +2519,30 @@ mod tests {
         assert!(prepare_pack_modrinth(url, "official.jar", 7, Some(&sha1), Some("invalid"), &json!({})).await.is_err());
         assert!(prepare_pack_modrinth(url, "official.jar", 7, None, None, &json!({})).await.is_err());
         assert!(prepare_pack_modrinth(url, "../official.jar", 7, Some(&sha1), None, &json!({})).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn small_pack_member_refuses_oversize_before_network_and_checks_memory_output() {
+        let mut oversized = export_fixture_bound(b"test");
+        oversized.size = crate::downloads::SMALL_MEMBER_LIMIT + 1;
+        let cancel = Arc::new(crate::downloads::Cancel::default());
+        let error = read_small_pack_member(&oversized,cancel.clone(),Arc::new(|_,_| panic!("超限时不可联网")),CommunitySource::Official).await.unwrap_err();
+        assert!(error.contains("内存暂存上限"));
+        tokio::task::spawn_blocking(move || {
+            for data in [b"test",b"oops",b"long"] {
+                let (sender,receiver) = tokio::sync::mpsc::channel(2);
+                let mut bytes = data.to_vec();
+                if data == b"long" { bytes.push(0); }
+                sender.try_send(ExportChunk::Data(bytes)).unwrap();
+                sender.try_send(ExportChunk::Finish).unwrap();
+                let result = write_verified(Vec::new(),export_fixture_bound(b"test"),receiver,cancel.clone(),Arc::new(|_,_|{}));
+                if data == b"test" {
+                    assert_eq!(result.unwrap(),(4,b"test".to_vec()));
+                } else {
+                    assert!(result.is_err());
+                }
+            }
+        }).await.unwrap();
     }
 
     #[test]

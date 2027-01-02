@@ -148,8 +148,10 @@ fn reporter(app: &AppHandle) -> Sink {
     let app = app.clone();
     Arc::new(move |payload| { for channel in ["modpack:progress", "download:progress"] { let _ = app.emit_to("main", "launcher:event", json!({"channel": channel, "payload": payload})); } })
 }
-fn status(sink: &Sink, task: &str, target: &str, name: &str, done: Option<bool>) {
-    (sink)(json!({"taskId":task,"jobTitle":format!("导入整合包 {target}"),"task":name,"current":0,"total":0,"currentBytes":0,"totalBytes":0,"phase":if done.is_some(){"done"}else{"mod"},"percent":if done==Some(true){100.0}else{0.0},"speed":0}));
+fn status(sink: &Sink, task: &str, target: &str, name: &str, done: Option<bool>, error: Option<&str>) {
+    let mut payload = json!({"taskId":task,"jobTitle":format!("导入整合包 {target}"),"task":name,"current":0,"total":0,"currentBytes":0,"totalBytes":0,"phase":if done.is_some(){"done"}else{"mod"},"percent":if done==Some(true){100.0}else{0.0},"speed":0});
+    if let Some(error) = error { payload["error"] = json!(error); }
+    (sink)(payload);
 }
 async fn blocking<T: Send + 'static>(ledger: &Arc<Ledger>, work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     match tokio::task::spawn_blocking(work).await {
@@ -211,9 +213,10 @@ async fn record_url_result(ledger: &Arc<Ledger>, operation: &Arc<Operation>, res
         Err(error) => {
             if error.contains("未知") || error.contains("未确认") || error.contains("异常") || error.contains("仍保留") {
                 ledger.unknown.store(true, Ordering::Release);
-                return Err("整合包来源下载未完成，后台收尾状态未知".into());
+                return Err(format!("整合包来源下载未完成，后台收尾状态未知：{error}"));
             }
-            return Err(if operation.check().is_err() { "整合包来源下载已取消" } else { "整合包来源下载失败，请检查网络后重试" }.into());
+            if operation.check().is_err() { return Err("整合包来源下载已取消".into()); }
+            return Err(format!("整合包来源下载失败：{error}"));
         }
     };
     let rejected = record_source(ledger, input);
@@ -287,7 +290,8 @@ async fn supervise(child: tokio::task::JoinHandle<Result<Value>>, key: String, o
         if let Ok(mut anchor) = ledger.anchor.lock() { anchor.take(); }
         if let Ok(mut state) = window().lock() { state.entries.remove(&key); }
     }
-    status(&sink, &format!("modpack-import:{key}"), "", if result.is_ok() { "整合包导入完成" } else { "整合包导入中断" }, Some(result.is_ok()));
+    let error = result.as_ref().err().map(String::as_str);
+    status(&sink, &format!("modpack-import:{key}"), "", if result.is_ok() { "整合包导入完成" } else { "整合包导入中断" }, Some(result.is_ok()), error);
     result
 }
 
@@ -318,13 +322,13 @@ async fn run(root: &Path, custom: Option<String>, settings: &Value, key: &str, o
     blocking(ledger, move || create_stage(&book, &create_root, &target, &c)).await?;
     let task = format!("modpack-import:{key}");
     let progress = Progress::new(task.clone(), format!("导入整合包 {}", plan.name), sink.clone());
-    status(sink, &task, &plan.target_id, "构建基础版本与精确加载器", None);
+    status(sink, &task, &plan.target_id, "构建基础版本与精确加载器", None, None);
     let profile = if let Some(loader) = &plan.loader {
         if matches!(loader.kind.as_str(), "fabric" | "quilt") {
             linked(operation, &source, crate::loaders::compose_profile_under_guard(&loader.kind, &plan.mc_version, &loader.version, &plan.target_id, &root, settings, &token)).await?
         } else {
             let log_sink = sink.clone(); let log_task = task.clone(); let log_title = plan.name.clone();
-            let log = Arc::new(move |_line: String| { status(&log_sink, &log_task, &log_title, "正在运行加载器安装器", None); });
+            let log = Arc::new(move |_line: String| { status(&log_sink, &log_task, &log_title, "正在运行加载器安装器", None, None); });
             linked(operation, &source, crate::forge::build_profile_under_guard(&loader.kind, &plan.mc_version, &loader.version, &plan.target_id, &root, settings, token.clone(), &progress, log)).await?
         }
     } else {
@@ -333,14 +337,17 @@ async fn run(root: &Path, custom: Option<String>, settings: &Value, key: &str, o
     };
     let staging = ledger.stage_path()?;
     let profile = build_and_register(ledger, operation, &source, downloads::build_instance_with_files_under_guard(profile, &root, &staging, settings, token.clone(), &progress)).await?;
-    status(sink, &task, &plan.target_id, "绑定并安装整合包成员", None);
+    status(sink, &task, &plan.target_id, "绑定并安装整合包成员", None, None);
     let prepared = linked(operation, &source, remote::prepare(&plan, settings, token.clone())).await?;
     let cache = downloads::inside_path(&root, ".hcmcl-cache/modpack-members")?;
-    for (index, member) in prepared.iter().enumerate() {
-        let event_sink = sink.clone(); let event_task = task.clone(); let title = plan.name.clone(); let total = prepared.len();
-        let member_progress = Arc::new(move |bytes: u64, size: Option<u64>| { (event_sink)(json!({"taskId":event_task,"jobTitle":format!("导入整合包 {title}"),"task":"安装整合包成员","current":index,"total":total,"currentBytes":bytes,"totalBytes":size.unwrap_or(0),"phase":"mod","percent":0.0,"speed":0})); });
-        linked(operation, &source, ledger.remote.apply(member, &cache, ledger.stage.clone(), token.clone(), member_progress)).await?;
-    }
+    let event_sink = sink.clone(); let event_task = task.clone(); let title = plan.name.clone(); let total = prepared.len();
+    let member_progress = Arc::new(move |done:usize, bytes:u64, size:u64, speed:u64| {
+        let ratio = if size > 0 { bytes as f64 / size as f64 } else { done as f64 / total.max(1) as f64 };
+        // 下载页直接显示百分比；与原版下载一致，保留一位小数，实例发布后才报告 100%。
+        let percent = (ratio * 1000.0).round().min(999.0) / 10.0;
+        (event_sink)(json!({"taskId":event_task,"jobTitle":format!("导入整合包 {title}"),"task":"安装整合包成员","current":done,"total":total,"currentBytes":bytes,"totalBytes":size,"phase":"mod","percent":percent,"speed":speed}));
+    });
+    linked(operation, &source, ledger.remote.apply_all(&prepared,&cache,ledger.stage.clone(),settings,token.clone(),member_progress)).await?;
     for phase in [ApplyPhase::Overrides, ApplyPhase::ClientOverrides] {
         operation.check()?;
         let expected = plan.clone(); let holder = ledger.stage.clone(); let custom = custom.clone();

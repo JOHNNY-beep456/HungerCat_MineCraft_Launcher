@@ -214,10 +214,20 @@ impl<R: Runtime> WindowOps for NativeWindow<'_, R> {
         self.window.set_skip_taskbar(false).map_err(|_| super::platform_unsupported())?;
         Ok(())
     }
-    fn show(&mut self) -> Result<()> { self.window.show().map_err(|_| super::platform_unsupported()) }
+    fn show(&mut self) -> Result<()> {
+        self.window.show().map_err(|_| super::platform_unsupported())?;
+        #[cfg(windows)]
+        crate::hardware_accel::sync_main_visibility(self.window);
+        Ok(())
+    }
     // Tauri 无 Electron moveTop；聚焦只用于安全提示显式 on，不用于维护 tick。
     fn raise(&mut self) -> Result<()> { self.window.set_focus().map_err(|_| super::platform_unsupported()) }
-    fn minimize(&mut self) -> Result<()> { self.window.minimize().map_err(|_| super::platform_unsupported()) }
+    fn minimize(&mut self) -> Result<()> {
+        self.window.minimize().map_err(|_| super::platform_unsupported())?;
+        #[cfg(windows)]
+        crate::hardware_accel::sync_main_visibility(self.window);
+        Ok(())
+    }
     fn close(&mut self) -> Result<()> { self.window.close().map_err(|_| super::platform_unsupported()) }
 }
 fn sync_timer<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, owner: &Arc<Binding>) -> Result<()> {

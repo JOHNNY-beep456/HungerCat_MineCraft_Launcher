@@ -103,8 +103,7 @@
   --scrim: rgba(0, 0, 0, 0.4);
 
   /* 自定义壁纸：铺在图片上的遮罩，保证前景文字可读。
-     图片本身由渲染层把主进程读出的 data URL 挂到 --wallpaper-image 上
-     （CSP 的 img-src 不含 file:，所以只能走 data:）。 */
+     渲染层通过 --wallpaper-image 共享主窗口的 blob: 地址。 */
   --wallpaper-scrim: linear-gradient(160deg, rgba(245, 247, 252, 0.42) 0%, rgba(245, 247, 252, 0.2) 45%, rgba(240, 243, 250, 0.46) 100%);
 
   /* 极简（二维化）模式的纯色表面与背景 */
@@ -394,8 +393,17 @@ body {
   mix-blend-mode: screen;
   pointer-events: none;
   z-index: 9999;
-  will-change: transform;
   opacity: 0.85;
+}
+
+/* 只暂停装饰。页面过渡、对话框和业务完成事件仍能正常收尾。 */
+:root[data-window-hidden='true'] .cursor-glow {
+  display: none;
+}
+:root[data-window-hidden='true'] :is(.player3d-spin, .tui-cursor, .catfish-bob, .catfish-wag,
+  .translate-dot--pulse, .ba-loader, .ba-loader-flip),
+:root[data-window-hidden='true'] :is(.ba-result-card, .ba-student-card).ba-rarity-rainbow::after {
+  animation-play-state: paused !important;
 }
 
 /* --- Typography helpers --- */

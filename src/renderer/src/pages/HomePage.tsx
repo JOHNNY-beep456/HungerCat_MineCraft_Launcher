@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { InstalledVersion, SystemMemoryInfo, VersionDir } from '@shared/types'
 import type { TFunction } from '../i18n'
@@ -6,7 +6,8 @@ import { activeGameDir, useAdaptivePolling, useApp, versionDirLabel } from '../s
 import { useRuntime, LAUNCH_CANCEL_SUPPORTED } from '../runtime'
 import { runWhenIdle } from '../startup'
 import { Avatar, Button, Icon, ProgressBar, Select } from '../components/ui'
-import { PlayerModel3D } from '../components/PlayerModel3D'
+
+const PlayerModel3D = lazy(() => import('../components/PlayerModel3D').then((m) => ({ default: m.PlayerModel3D })))
 
 export function HomePage({ onManage }: { onManage?: (versionId: string) => void }): JSX.Element {
   const { settings, selectedAccount, updateSettings, reloadSettings, t } = useApp()
@@ -32,16 +33,18 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
 
   // 启动器版本号：显示在标题左侧，便于用户反馈问题时直接对照版本。
   useEffect(() => {
-    void window.api.getVersion().then(setAppVersion).catch(() => setAppVersion(''))
+    let alive = true
+    void window.api.getVersion().then((version) => { if (alive) setAppVersion(version) }).catch(() => undefined)
+    return () => { alive = false }
   }, [])
 
   const activeDirId = settings.selectedVersionDirId || 'default'
 
-  const refreshMemory = (): void => {
-    void window.api.system.memory().catch(() => null).then((info) => {
-      setMemMotion('refresh')
-      setLiveInfo(info && info.total > 0 ? info : null)
-    })
+  const refreshMemory = async (current: () => boolean): Promise<void> => {
+    const info = await window.api.system.memory().catch(() => null)
+    if (!current()) return
+    setMemMotion('refresh')
+    setLiveInfo(info && info.total > 0 ? info : null)
   }
 
   // 已安装版本随「当前版本目录」收敛：切换目录后重新拉取。
@@ -108,10 +111,11 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
   // 挪到首个空闲帧：三条启动 IPC（getVersion / versionDirs / memory）不再挤在
   // 首屏渲染的那几毫秒里抢主进程的磁盘与序列化。
   useEffect(() => {
-    return runWhenIdle(() => {
-      void window.api.versionDirs.list().then(setDirs).catch(() => undefined)
-      refreshMemory()
+    let alive = true
+    const cancel = runWhenIdle(() => {
+      void window.api.versionDirs.list().then((list) => { if (alive) setDirs(list) }).catch(() => undefined)
     })
+    return () => { alive = false; cancel() }
   }, [])
   // 已用内存轮询：常规 30s。
   useAdaptivePolling(refreshMemory, 30000)
@@ -495,16 +499,18 @@ export function HomePage({ onManage }: { onManage?: (versionId: string) => void 
           <div className="flex min-h-0 flex-col gap-5">
             {showModel && (
               <div className="launch-model glass flex min-h-0 flex-1 items-center justify-center rounded-[28px] p-5">
-                <PlayerModel3D
-                  name={selectedAccount?.name}
-                  uuid={selectedAccount?.id}
-                  skinUrl={selectedAccount?.skinUrl}
-                  capeUrl={selectedAccount?.capeUrl}
-                  authType={selectedAccount?.authType}
-                  yggdrasilServer={selectedAccount?.yggdrasilServer}
-                  skinModel={selectedAccount?.skinModel}
-                  size={200}
-                />
+                <Suspense fallback={null}>
+                  <PlayerModel3D
+                    name={selectedAccount?.name}
+                    uuid={selectedAccount?.id}
+                    skinUrl={selectedAccount?.skinUrl}
+                    capeUrl={selectedAccount?.capeUrl}
+                    authType={selectedAccount?.authType}
+                    yggdrasilServer={selectedAccount?.yggdrasilServer}
+                    skinModel={selectedAccount?.skinModel}
+                    size={200}
+                  />
+                </Suspense>
               </div>
             )}
             {settings.debugMode && (

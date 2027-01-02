@@ -226,7 +226,9 @@ impl Report {
 }
 type TransferFuture = Pin<Box<dyn Future<Output = Result<u64>> + Send>>;
 type Transfer = Arc<dyn Fn(BoundDownload, File, Arc<Cancel>, Arc<dyn Fn(u64,u64) + Send + Sync>) -> TransferFuture + Send + Sync>;
-fn transport() -> Transfer { Arc::new(|bound, file, cancel, progress| Box::pin(super::write_export_download(bound, file, cancel, progress))) }
+fn transport(source: super::CommunitySource) -> Transfer {
+    Arc::new(move |bound, file, cancel, progress| Box::pin(super::write_export_download(bound, file, cancel, progress, source)))
+}
 type Host = Arc<dyn Fn(&mut dyn FnMut(&Value) -> Result<()>) -> Result<()> + Send + Sync>;
 fn with_current<T>(host: &Host, work: impl FnOnce(&Value) -> Result<T>) -> Result<T> {
     let mut work = Some(work); let mut result = None;
@@ -366,7 +368,7 @@ pub(super) async fn call<R: Runtime>(app: &AppHandle<R>, channel: &str, args: &[
     let holder=Arc::new(Mutex::new(Owner{root:None,anchor:None,job:Some(job),stage:None,pending:false,uncertain:false}));
     let host_app=app.clone();
     let host:Host=Arc::new(move|work|{let storage=host_app.try_state::<Storage>().ok_or("资源安装存储不可用")?;storage.with_settings_for_backend(|current|work(current))?});
-    let worker=tokio::spawn(supervise(request,scope,operation,report,holder,registered,gate,host,binder(),transport()));
+    let worker=tokio::spawn(supervise(request,scope,operation,report,holder,registered,gate,host,binder(),transport(super::CommunitySource::from_settings(settings))));
     let result=worker.await.map_err(|_|UNKNOWN.to_owned())?;drop(waiting);result.map(Value::String)
 }
 

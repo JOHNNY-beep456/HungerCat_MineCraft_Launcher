@@ -6,6 +6,7 @@ import { useApp } from '../store'
 
 export { LazyInstanceManagePage, PageFallback, type ResourcePreset } from '../builtin-plugins/routes'
 
+export const LazyFileManager = lazy(() => import('../components/FileManager').then((m) => ({ default: m.FileManager })))
 const PluginManagerPage = lazy(() => import('../plugins/manager/PluginManagerPage').then((m) => ({ default: m.PluginManagerPage })))
 const PluginFrame = lazy(() => import('../plugins/sandbox').then((m) => ({ default: m.PluginFrame })))
 

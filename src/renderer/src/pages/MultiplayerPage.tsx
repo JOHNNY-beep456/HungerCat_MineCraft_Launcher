@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import type { MpBinaryStatus, MpLobby, MpPlayer, MpWorld } from '@shared/types'
-import { useApp } from '../store'
+import { useAdaptivePolling, useApp } from '../store'
 import { Button, Icon, Select, Spinner } from '../components/ui'
 import { MultiplayerLicenseGate, MCTIER_REPO, MCTIER_LICENSE, MCTIER_WEBSITE, MCTIER_ICON } from '../components/MultiplayerLicenseGate'
 import {
@@ -140,24 +140,10 @@ export function MultiplayerPage({ onExit }: { onExit?: () => void } = {}): JSX.E
   }, [view, lobby])
 
   // 在大厅中时轮询成员列表：P2P 发现是异步的，成员会陆续出现（含各自虚拟 IP）。
-  useEffect(() => {
-    if (!accepted || !lobby) return
-    let alive = true
-    const timer = setInterval(() => {
-      void (async () => {
-        try {
-          const members = await window.api.mp.getPlayers()
-          if (alive) setPlayers(members)
-        } catch {
-          /* 忽略单次失败 */
-        }
-      })()
-    }, 2000)
-    return () => {
-      alive = false
-      clearInterval(timer)
-    }
-  }, [accepted, lobby])
+  useAdaptivePolling(async (current) => {
+    const members = await window.api.mp.getPlayers()
+    if (current()) setPlayers(members)
+  }, 2000, accepted && (lobby?.createdAt ?? ''), 'interval')
 
   /** 复制文本到剪贴板并短暂显示对勾。 */
   const copyText = async (text: string): Promise<void> => {
@@ -802,23 +788,10 @@ function WorldList({ onCopy, copied }: { onCopy: (text: string) => void; copied:
   }, [])
 
   // 每 4 秒拉一次扫描结果（主进程每 8 秒自行扫描，这里只取快照）。
-  useEffect(() => {
-    let alive = true
-    const tick = async (): Promise<void> => {
-      try {
-        const list = await window.api.mp.getWorlds()
-        if (alive) setWorlds(list)
-      } catch {
-        /* 忽略单次失败 */
-      }
-    }
-    void tick()
-    const timer = setInterval(() => void tick(), 4000)
-    return () => {
-      alive = false
-      clearInterval(timer)
-    }
-  }, [])
+  useAdaptivePolling(async (current) => {
+    const list = await window.api.mp.getWorlds()
+    if (current()) setWorlds(list)
+  }, 4000)
 
   const rescan = async (): Promise<void> => {
     setScanning(true)

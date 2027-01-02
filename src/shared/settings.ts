@@ -406,6 +406,19 @@ export const SETTINGS_DEFS: SettingsDefs = {
       ]
     }
   },
+  communitySource: {
+    default: 'auto',
+    ui: {
+      section: 'download',
+      control: 'select',
+      labelKey: 'settings.row.communitySource',
+      options: [
+        { value: 'mirror-first', labelKey: 'settings.source.communityMirror' },
+        { value: 'auto', labelKey: 'settings.source.communityAuto' },
+        { value: 'official-first', labelKey: 'settings.source.communityOfficial' }
+      ]
+    }
+  },
   downloadAcceleration: {
     default: 'auto',
     ui: {
@@ -428,12 +441,7 @@ export const SETTINGS_DEFS: SettingsDefs = {
     ui: { section: 'download', control: 'number', labelKey: 'settings.row.connections', min: 1, max: 256 }
   },
 
-  /* ============ 社区资源（原板块已撤销） ============ */
-  /* 「社区资源」板块按设置页改版要求移除。这两个字段仍被下载层与 Mod 列表使用
-     （`main/mirror.ts` 的镜像策略、`modListTitles` 的标题展示），因此**保留数据与
-     默认值，只去掉 ui 元数据** —— 去掉 ui 后它们不再出现在设置页，行为保持原样。
-     注意：这两项此前本就是 `disabled: true`（占位说明），界面上本来也改不了。 */
-  communitySource: { default: 'auto' },
+  /* 模组标题样式仍只保留数据，不单设「社区资源」板块。 */
   modTitleStyle: { default: 'translated-first' },
 
   /* ============ 公告 & 更新（板块 id：announce） ============ */

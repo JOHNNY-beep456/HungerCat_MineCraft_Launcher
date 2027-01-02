@@ -178,15 +178,15 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
   useEffect(() => {
     return window.api.modpack.onProgress((p) => {
       if (p.phase === 'done') {
-        setImportMsg(null)
         setImporting(false)
+        setImportMsg(p.error ? t('ins.importFailed', { msg: p.error }) : null)
         void refresh()
       } else {
         setImporting(true)
         setImportMsg(p.task)
       }
     })
-  }, [refresh])
+  }, [refresh, t])
 
   const doLaunch = (versionId: string, opts?: { world?: string; server?: string }): void => {
     if (!selectedAccount) return
@@ -257,13 +257,14 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
       setImportMsg(t('ins.nameExistsChange', { name }))
       return
     }
-    const probe = renameProbe.probe
     const filePath = renameProbe.filePath
     const targetDirId = importDirId || settings.selectedVersionDirId || 'default'
     setRenameProbe(null)
+    setImporting(true)
     try {
       await window.api.modpack.import(filePath, name, targetDirId)
     } catch (err) {
+      setImporting(false)
       setImportMsg(t('ins.importFailed', { msg: err instanceof Error ? err.message : String(err) }))
     }
   }
@@ -547,9 +548,9 @@ export function InstancesPage({ onManage }: { onManage: (versionId: string) => v
       </div>
 
       {importMsg && (
-        <div className="glass-soft flex items-center gap-2 rounded-2xl px-4 py-3 text-[13px]">
-          <Spinner size={15} />
-          <span className="truncate">{importMsg}</span>
+        <div role={importing ? 'status' : 'alert'} aria-live={importing ? 'polite' : 'assertive'} className="glass-soft flex items-center gap-2 rounded-2xl px-4 py-3 text-[13px]">
+          {importing ? <Spinner size={15} /> : <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[12px] font-bold text-white" style={{ background: 'var(--fill-danger)' }}>!</span>}
+          <span className={importing ? 'truncate' : 'max-h-28 overflow-y-auto break-words whitespace-pre-wrap select-text'}>{importMsg}</span>
         </div>
       )}
 

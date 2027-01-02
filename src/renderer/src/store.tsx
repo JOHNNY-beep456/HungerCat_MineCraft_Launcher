@@ -12,10 +12,10 @@ import {
 import { isTauri } from '@tauri-apps/api/core'
 import type { AgreementStatus, Announcement, HomepageUpdate, LauncherSettings, MinecraftAccount, UpdateInfo, VersionDir } from '@shared/types'
 import { customBackgroundCss, defaultSettings, isFixedDarkSkin, skinTakesOver } from '@shared/settings'
-import { dataUrlToBlobUrl, detectWallpaperTone } from './wallpaper'
+import { useWallpaperUrl, detectWallpaperTone } from './wallpaper'
 import { runWhenIdle } from './startup'
 import { selectPendingAnnouncements, seenPatch } from './announcement'
-import { createTranslator, isLocale, type Locale, type TFunction } from './i18n'
+import { createTranslator, isLocale, prepareLocale, type Locale, type TFunction } from './i18n'
 import { setBackendLanguage } from '@shared/backend-text'
 
 /**
@@ -136,6 +136,14 @@ interface AppState {
 }
 
 const AppContext = createContext<AppState | null>(null)
+const WallpaperContext = createContext('')
+
+/** 设置预览复用已经显示的壁纸；只在皮肤接管背景时单独读取，离开设置页即释放。 */
+export function useWallpaperPreview(settings: LauncherSettings): string {
+  const active = useContext(WallpaperContext)
+  const preview = useWallpaperUrl(skinTakesOver(settings).background ? settings.backgroundImage : '')
+  return active || preview
+}
 
 const DARK_QUERY = '(prefers-color-scheme: dark)'
 
@@ -347,82 +355,48 @@ export function AppProvider({ children, scope = 'main' }: { children: ReactNode;
     settings?.mode
   ])
 
-  /**
-   * 自定义壁纸：把主进程读出的图片挂到 --wallpaper-image 上，并用 data-wallpaper
-   * 开关交给 CSS 决定是否画。CSP 的 img-src 不含 file:，所以主进程把图读成 data URL
-   * （详见主进程 wallpaper.ts）；这里再转成 blob: 对象地址，绕开浏览器对 url() 长度
-   * （约 2MB）的限制——否则大图会被判为无效、设了也不生效。
-   */
-  useEffect(() => {
+  // 皮肤接管背景时不读壁纸；小窗永远不请求主窗口的私有文件。
+  const wallpaperUrl = useWallpaperUrl(!mini && settings && !skinTakesOver(settings).background
+    ? settings.backgroundImage : '')
+  useLayoutEffect(() => {
     const root = document.documentElement
-    if (mini) {
+    root.dataset['wallpaper'] = wallpaperUrl ? 'on' : 'off'
+    if (wallpaperUrl) root.style.setProperty('--wallpaper-image', `url("${wallpaperUrl}")`)
+    return () => {
       root.dataset['wallpaper'] = 'off'
       root.style.removeProperty('--wallpaper-image')
-      setWallpaperTone(null)
-      return
     }
-    /*
-     * 被皮肤接管背景时，壁纸不生效：这些皮肤的整窗背景是固定的纯色/材质
-     * （github / material / minecraft / winui2 / winui3 / win10，
-     *  判定表见 @shared/settings 的 SKIN_LOCKS）。
-     *
-     * 只把设置项置灰是不够的 —— CSS 里壁纸规则是
-     * `:root[data-theme][data-skin][data-wallpaper='on'] .app-background`，
-     * 特异性远高于皮肤的纯色规则，会直接盖掉背景。所以在这里就不下发
-     * `data-wallpaper='on'`，同时不加载图片（省掉一次大图读取与 blob 转换）。
-     * 用户设置本身不变，切回尊重背景的皮肤后壁纸会自动恢复。
-     */
-    if (settings && skinTakesOver(settings).background) {
-      root.dataset['wallpaper'] = 'off'
-      root.style.removeProperty('--wallpaper-image')
-      setWallpaperTone(null)
-      return
-    }
-    const name = settings?.backgroundImage ?? ''
-    if (!name) {
-      root.dataset['wallpaper'] = 'off'
-      root.style.removeProperty('--wallpaper-image')
+  }, [wallpaperUrl])
+
+  useEffect(() => {
+    if (!wallpaperUrl || !settings?.autoThemeFromWallpaper) {
       setWallpaperTone(null)
       return
     }
     let alive = true
-    /** 本次创建的对象地址：换图 / 卸载时释放，避免内存泄漏。 */
-    let objectUrl = ''
-    void window.api.settings.wallpaperData().then(async (dataUrl) => {
-      if (!alive) return
-      objectUrl = dataUrl ? await dataUrlToBlobUrl(dataUrl) : ''
-      if (!alive) {
-        if (objectUrl) URL.revokeObjectURL(objectUrl)
-        return
-      }
-      if (objectUrl) {
-        root.style.setProperty('--wallpaper-image', `url("${objectUrl}")`)
-        root.dataset['wallpaper'] = 'on'
-        // 采样壁纸整体色调，供实验性「背景自适应明暗」使用（未开启时该值不参与明暗计算）。
-        const tone = await detectWallpaperTone(objectUrl)
-        if (alive) setWallpaperTone(tone)
-      } else {
-        // 文件丢失 / 格式不认识：退回背景预设，不留下一个残缺的自定义背景
-        root.dataset['wallpaper'] = 'off'
-        root.style.removeProperty('--wallpaper-image')
-        setWallpaperTone(null)
-      }
+    void detectWallpaperTone(wallpaperUrl).then((tone) => {
+      if (alive) setWallpaperTone(tone)
     })
-    return () => {
-      alive = false
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [mini, settings?.backgroundImage, settings?.experimental])
+    return () => { alive = false }
+  }, [wallpaperUrl, settings?.autoThemeFromWallpaper])
+
+  // 语言文件异步返回时，只接纳最新的设置快照，避免连续切换语言时旧结果覆盖新值。
+  const settingsRevision = useRef(0)
+  const applySettings = useCallback(async (next: LauncherSettings) => {
+    const revision = ++settingsRevision.current
+    await prepareLocale(next.language)
+    if (revision === settingsRevision.current) setSettings(next)
+  }, [])
 
   const reloadSettings = useCallback(async () => {
     const next = await window.api.settings.get()
     // Tauri 小窗只收到外观字段；其余值沿用共享默认值，不读取账号或其他业务数据。
-    setSettings(mini ? { ...defaultSettings(), ...next } : next)
-  }, [mini])
+    await applySettings(mini ? { ...defaultSettings(), ...next } : next)
+  }, [mini, applySettings])
 
   const updateSettings = useCallback(async (p: Partial<LauncherSettings>) => {
-    setSettings(await window.api.settings.set(p))
-  }, [])
+    await applySettings(await window.api.settings.set(p))
+  }, [applySettings])
 
   const reloadAccounts = useCallback(async () => {
     const [list, selected] = await Promise.all([
@@ -662,7 +636,11 @@ export function AppProvider({ children, scope = 'main' }: { children: ReactNode;
     [settings, locale, t, accounts, selectedAccount, theme, effectiveTheme, securityAlert, raiseSecurityAlert, clearSecurityAlert, fileManagerPath, fileManagerSeq, openFileManager, closeFileManager, reloadSettings, updateSettings, navRequest, requestNavigate, homepageUpdates, refreshHomepageUpdates, launcherUpdateNotice, dismissLauncherUpdateNotice, homepageSecurityNative, agreementStatus, announcements, dismissAnnouncements, reloadAccounts, selectAccount, removeAccount, githubPreview]
   )
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>
+  return (
+    <AppContext.Provider value={value}>
+      <WallpaperContext.Provider value={wallpaperUrl}>{children}</WallpaperContext.Provider>
+    </AppContext.Provider>
+  )
 }
 
 export function useApp(): AppState {
@@ -700,15 +678,54 @@ export function versionDirLabel(d: VersionDir): string {
   return seg || p || '未命名目录'
 }
 
-/**
- * 自适应轮询：固定 baseMs 间隔执行；窗口不可见时仍照常刷新（调用方如需暂停可自行判断 visibilityState）。
- * 功能与观感不变，仅统一轮询入口。
+/** 仅供展示用的轮询：隐藏时撤销定时器，重新显示时立即刷新一次。
+ * scope 为空时停用，切换对象时作废旧请求。已有首屏数据的页面可跳过首次读取。
  */
-export function useAdaptivePolling(fn: () => void, baseMs: number): void {
+export function useAdaptivePolling(
+  fn: (current: () => boolean) => void | Promise<void>,
+  baseMs: number,
+  scope: boolean | string = true,
+  initial: 'idle' | 'interval' = 'idle'
+): void {
   const saved = useRef(fn)
   saved.current = fn
   useEffect(() => {
-    const timer = window.setInterval(() => saved.current(), baseMs)
-    return () => window.clearInterval(timer)
-  }, [baseMs])
+    if (!scope) return
+    let timer: number | undefined
+    let cancelIdle: (() => void) | undefined
+    let generation = 0
+    let pending = false
+    const stop = (): void => {
+      generation++
+      pending = false
+      cancelIdle?.()
+      cancelIdle = undefined
+      if (timer !== undefined) window.clearInterval(timer)
+      timer = undefined
+    }
+    const refresh = (): void => {
+      if (document.hidden || timer === undefined || pending) return
+      const ticket = ++generation
+      const request = saved.current(() => ticket === generation && !document.hidden)
+      if (request) {
+        pending = true
+        void request.catch(() => undefined).finally(() => {
+          if (ticket === generation) pending = false
+        })
+      }
+    }
+    const sync = (): void => {
+      if (document.hidden) return stop()
+      if (timer !== undefined) return
+      timer = window.setInterval(refresh, baseMs)
+      if (generation !== 0) refresh()
+      else if (initial === 'idle') cancelIdle = runWhenIdle(refresh)
+    }
+    document.addEventListener('visibilitychange', sync)
+    sync()
+    return () => {
+      document.removeEventListener('visibilitychange', sync)
+      stop()
+    }
+  }, [baseMs, scope, initial])
 }

@@ -70,13 +70,16 @@ pub(crate) fn identifier(s: &str) -> Result<&str> {
 fn no_link(path: &Path) -> Result<()> { no_link_component(path, true) }
 /// 祖先级软链接只在桌面平台拒绝；Android 的私有目录前缀由系统维护（见 `path_alias`）。
 fn no_link_component(path: &Path, final_segment: bool) -> Result<()> {
+    checked_metadata(path, final_segment).map(|_| ())
+}
+fn checked_metadata(path: &Path, final_segment: bool) -> Result<Option<fs::Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(m) => {
             if m.file_type().is_symlink() && crate::path_alias::link_is_fatal(final_segment) { return Err("拒绝符号链接路径".into()); }
             #[cfg(windows)] { use std::os::windows::fs::MetadataExt; if m.file_attributes() & 0x400 != 0 { return Err("拒绝重解析点路径".into()); } }
-            Ok(())
+            Ok(Some(m))
         }
-        Err(e) if e.kind()==std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound => Ok(None),
         Err(_) => Err("无法验证文件路径".into()),
     }
 }
@@ -117,17 +120,51 @@ fn atomic_bytes(path:&Path,bytes:&[u8],cancel:&Cancel)->Result<()> {cancel.check
 fn atomic_json(path:&Path,value:&Value,cancel:&Cancel)->Result<()>{let bytes=serde_json::to_vec_pretty(value).map_err(|_|"JSON 序列化失败")?;atomic_bytes(path,&bytes,cancel)}
 fn hex_sha1(bytes:&[u8])->String{format!("{:x}",Sha1::digest(bytes))}
 pub(crate) fn checksum(s:&str,n:usize)->Result<String>{if s.len()!=n||!s.bytes().all(|b|b.is_ascii_hexdigit()){return Err("下载校验值格式无效".into());}Ok(s.to_ascii_lowercase())}
-fn file_hashes(path:&Path,cancel:&Cancel)->Result<(String,String,u64)>{absolute(path)?;let mut f=File::open(path).map_err(|_|"无法校验本地文件")?;let mut a=Sha1::new();let mut b=Sha256::new();let mut size=0;let mut buf=[0u8;65536];loop{cancel.check()?;let n=f.read(&mut buf).map_err(|_|"读取校验文件失败")?;if n==0{break;}size+=n as u64;if size>FILE_LIMIT{return Err("下载文件超过安全上限".into());}a.update(&buf[..n]);b.update(&buf[..n]);}Ok((format!("{:x}",a.finalize()),format!("{:x}",b.finalize()),size))}
+fn file_hashes(path:&Path,cancel:&Cancel)->Result<(String,String,u64)>{
+    absolute(path)?;
+    read_hashes(File::open(path).map_err(|_|"无法校验本地文件")?,cancel,true,true)
+}
+// 资源对象通常只声明 SHA-1。复用同一次读取，按清单计算所有实际需要的摘要。
+fn read_hashes(mut file: File, cancel: &Cancel, sha1: bool, sha256: bool) -> Result<(String,String,u64)> {
+    let mut a = sha1.then(Sha1::new);
+    let mut b = sha256.then(Sha256::new);
+    let mut size = 0;
+    let mut buf = [0u8; 65536];
+    loop {
+        cancel.check()?;
+        let n = file.read(&mut buf).map_err(|_| "读取校验文件失败")?;
+        if n == 0 { break; }
+        size += n as u64;
+        if size > FILE_LIMIT { return Err("下载文件超过安全上限".into()); }
+        if let Some(hash) = &mut a { hash.update(&buf[..n]); }
+        if let Some(hash) = &mut b { hash.update(&buf[..n]); }
+    }
+    Ok((a.map(|h|format!("{:x}",h.finalize())).unwrap_or_default(), b.map(|h|format!("{:x}",h.finalize())).unwrap_or_default(), size))
+}
 #[derive(Clone,Debug)] struct FileTask{urls:Vec<String>,path:PathBuf,sha1:Option<String>,sha256:Option<String>,size:Option<u64>,label:String,phase:&'static str,sidecar:bool,local_only:bool}
 impl FileTask{fn info(urls:Vec<String>,path:PathBuf,info:&Value,label:String,phase:&'static str)->Result<Self>{let digest=|key,n|->Result<Option<String>>{match info.get(key){None|Some(Value::Null)=>Ok(None),Some(Value::String(s))=>Ok(Some(checksum(s,n)?)),_=>Err("下载校验值必须为字符串".into())}};let size=match info.get("size"){None|Some(Value::Null)=>None,Some(v)=>Some(v.as_u64().filter(|n|*n<=FILE_LIMIT).ok_or("下载大小元数据无效")?)};Ok(Self{urls,path,sha1:digest("sha1",40)?,sha256:digest("sha256",64)?,size,label,phase,sidecar:false,local_only:false})}}
-fn satisfied(task:&FileTask,cancel:&Cancel)->Result<bool>{cancel.check()?;absolute(&task.path)?;let m=match fs::metadata(&task.path){Ok(m)=>m,Err(e)if e.kind()==std::io::ErrorKind::NotFound=>return Ok(false),Err(_)=>return Err("无法读取下载目标属性".into())};if !m.is_file()||m.len()>FILE_LIMIT||task.size.is_some_and(|n|n!=m.len()){return Ok(false);}if task.sha1.is_some()||task.sha256.is_some(){let(a,b,_)=file_hashes(&task.path,cancel)?;if task.sha1.as_ref().is_some_and(|h|*h!=a)||task.sha256.as_ref().is_some_and(|h|*h!=b){return Ok(false);}}else if task.size.is_none()&&m.len()==0{return Ok(false);}Ok(true)}
-/// 异步侧的 satisfied：带摘要校验时是同步全文件读取，必须移出 tokio worker。
-/// 否则数十个并发下载里夹着数百 MB 的哈希计算，会把网络任务挤在同一批工作线程上。
-/// 没有摘要（只比尺寸/存在性）时仍就地判定，避免为纯 stat 付调度开销。
-async fn satisfied_in_context(task:&FileTask,cancel:&Cancel)->Result<bool>{
-    if task.sha1.is_none()&&task.sha256.is_none(){return satisfied(task,cancel);}
-    let task=task.clone();let cancel=cancel.clone();
-    tokio::task::spawn_blocking(move||satisfied(&task,&cancel)).await.map_err(|_|"下载校验任务异常结束".to_string())?
+fn verified_size(task: &FileTask, path: &Path, cancel: &Cancel) -> Result<Option<u64>> {
+    cancel.check()?;
+    absolute(path)?;
+    let m = match fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("无法读取下载目标属性".into()),
+    };
+    if !m.is_file() || m.len() > FILE_LIMIT || task.size.is_some_and(|n| n != m.len()) { return Ok(None); }
+    if task.sha1.is_some() || task.sha256.is_some() {
+        let file = File::open(path).map_err(|_| "无法校验本地文件")?;
+        let (a,b,size) = read_hashes(file,cancel,task.sha1.is_some(),task.sha256.is_some())?;
+        if size != m.len() || task.sha1.as_ref().is_some_and(|h| *h != a) || task.sha256.as_ref().is_some_and(|h| *h != b) { return Ok(None); }
+    } else if task.size.is_none() && m.len() == 0 { return Ok(None); }
+    Ok(Some(m.len()))
+}
+fn satisfied(task: &FileTask, cancel: &Cancel) -> Result<bool> {
+    Ok(verified_size(task, &task.path, cancel)?.is_some())
+}
+async fn cached_size(task: &FileTask, cancel: &Cancel) -> Result<Option<u64>> {
+    let task = task.clone(); let cancel = cancel.clone();
+    tokio::task::spawn_blocking(move || verified_size(&task, &task.path, &cancel)).await.map_err(|_| "下载校验任务异常结束".to_string())?
 }
 #[derive(Clone)] struct Network{client:reqwest::Client,#[cfg(test)] loopback:bool}
 impl Network{fn production()->Result<Self>{Ok(Self{client:reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(10)).pool_max_idle_per_host(64).no_gzip().no_brotli().no_deflate().user_agent("HCMCL-Tauri/0.8.0").build().map_err(|_|"无法初始化下载网络")?,#[cfg(test)]loopback:false})} fn url(&self,raw:&str)->Result<reqwest::Url>{let u=reqwest::Url::parse(raw).map_err(|_|"下载地址无效")?;if raw.len()>32768||raw.chars().any(char::is_control)||!u.username().is_empty()||u.password().is_some()||u.fragment().is_some(){return Err("下载地址包含不安全字段".into());}#[cfg(test)]if self.loopback&&u.scheme()=="http"&&u.host_str().and_then(|h|h.parse::<std::net::IpAddr>().ok()).is_some_and(|ip|ip.is_loopback()){return Ok(u);}if u.scheme()!="https"||u.port().is_some_and(|p|p!=443){return Err("正式下载只允许标准 HTTPS".into());}let host=u.host_str().ok_or("下载地址缺少主机")?;if !allowed_download_host(host){return Err(format!("下载地址不在版本依赖白名单（{host}）"));}Ok(u)}
@@ -215,7 +252,7 @@ fn library_urls(url:&str,settings:&Value)->Result<Vec<String>>{
     }
     Ok(urls)
 }
-fn concurrency(settings:&Value)->Result<usize>{let base=match settings.get("maxDownloadConcurrency"){Some(Value::Null)|None=>8,Some(v)=>v.as_u64().filter(|n|*n>=1&&*n<=128).ok_or("下载并发必须为1..128的整数")?};let factor=match text(settings,"downloadAcceleration"){"balanced"=>0.5,"turbo"=>2.0,""|"auto"=>1.0,_=>return Err("下载加速档位无效".into())};Ok(((base as f64*factor).round()as usize).clamp(1,48))}
+pub(crate) fn concurrency(settings:&Value)->Result<usize>{let base=match settings.get("maxDownloadConcurrency"){Some(Value::Null)|None=>8,Some(v)=>v.as_u64().filter(|n|*n>=1&&*n<=128).ok_or("下载并发必须为1..128的整数")?};let factor=match text(settings,"downloadAcceleration"){"balanced"=>0.5,"turbo"=>2.0,""|"auto"=>1.0,_=>return Err("下载加速档位无效".into())};Ok(((base as f64*factor).round()as usize).clamp(1,48))}
 
 // Windows rename 不覆盖已有文件；使用同卷原子替换，不先删除旧的有效目标。
 fn replace_file(source:&Path,target:&Path)->Result<()> {absolute(source)?;absolute(target)?;#[cfg(windows)]{use std::os::windows::ffi::OsStrExt;#[link(name="kernel32")]extern "system"{fn MoveFileExW(from:*const u16,to:*const u16,flags:u32)->i32;}let a=source.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();let b=target.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();if unsafe{MoveFileExW(a.as_ptr(),b.as_ptr(),1|8)}==0{return Err("无法原子替换下载文件".into());}Ok(())}#[cfg(not(windows))]{fs::rename(source,target).map_err(|_|"无法原子替换下载文件".into())}}
@@ -235,6 +272,9 @@ pub(crate) async fn write_download_chunk<W: tokio::io::AsyncWrite + Unpin>(file:
 /// 下载流攒批阈值。流式 chunk 通常只有 8–64KB，逐块 write+flush 会为每一块派发一次
 /// 后台阻塞写；攒到 1 MiB 再落盘对吞吐影响明显。所有下载入口共用同一阈值。
 pub(crate) const DOWNLOAD_CHUNK_BUFFER: usize = 1024 * 1024;
+/// 只有预先声明大小且不超过此值的整合包成员才允许在内存中暂存。
+pub(crate) const SMALL_MEMBER_LIMIT: u64 = 1024 * 1024;
+pub(crate) const SMALL_MEMBER_TOO_LARGE: &str = "整合包成员超过内存暂存上限 / 整合包成員超過記憶體暫存上限 / Modpack file exceeds the in-memory size limit";
 pub(crate) async fn buffer_download_chunk<W: tokio::io::AsyncWrite + Unpin>(file:&mut W,pending:&mut Vec<u8>,chunk:&[u8])->std::io::Result<()> {
     pending.extend_from_slice(chunk);
     if pending.len()>=DOWNLOAD_CHUNK_BUFFER {
@@ -249,23 +289,47 @@ pub(crate) async fn flush_download_buffer<W: tokio::io::AsyncWrite + Unpin>(file
     file.flush().await
 }
 async fn transfer_task(network:&Network,task:&FileTask,temp:&Path,state:&mut Option<PartState>,source:&str,cancel:&Cancel,progress:&Progress)->std::result::Result<(),TransferError>{
-    cancel.check().map_err(TransferError::fatal)?;let length=tokio::fs::metadata(temp).await.map(|m|m.len()).unwrap_or(0);let resume=state.as_ref().filter(|s|s.source==source&&s.validator.is_some()&&length>0&&length<FILE_LIMIT);let offset=if resume.is_some(){length}else{0};let mut response=network.request(source,resume.map(|s|(offset,s.validator.as_deref())),cancel).await?;if response.status().as_u16()==416{return Err(TransferError{status:Some(416),retry:None,slow:false,message:"服务器拒绝续传范围".into()});}if !response.status().is_success(){return Err(TransferError::status(&response));}
+    cancel.check().map_err(TransferError::fatal)?;
+    // 首次请求没有可续传内容，不必为每个资源查询一个不存在的临时文件。
+    let resume = state.as_ref().filter(|s| s.source == source && s.validator.is_some());
+    let length = if resume.is_some() { tokio::fs::metadata(temp).await.map(|m|m.len()).unwrap_or(0) } else { 0 };
+    let resume = resume.filter(|_| length > 0 && length < FILE_LIMIT);
+    let offset = if resume.is_some() { length } else { 0 };
+    let mut response=network.request(source,resume.map(|s|(offset,s.validator.as_deref())),cancel).await?;if response.status().as_u16()==416{return Err(TransferError{status:Some(416),retry:None,slow:false,message:"服务器拒绝续传范围".into()});}if !response.status().is_success(){return Err(TransferError::status(&response));}
     let append=response.status().as_u16()==206;if append&&offset==0{return Err(TransferError::fatal("服务器返回了未请求的部分内容"));}let mut total=if append{Some(content_range(response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v|v.to_str().ok()).unwrap_or(""),offset,task.size).map_err(TransferError::fatal)?)}else{response.content_length()};if total.is_some_and(|n|n>FILE_LIMIT){return Err(TransferError::fatal("下载文件超过安全上限"));}if let(Some(expected),Some(actual))=(task.size,total){if actual!=expected{return Err(TransferError{status:None,retry:None,slow:false,message:"下载响应大小与元数据不符".into()});}}if total.is_none(){total=task.size;}
     let validator=response_validator(&response);if append&&resume.and_then(|s|s.validator.as_ref()).zip(validator.as_ref()).is_some_and(|(a,b)|a!=b){return Err(TransferError::fatal("续传期间服务端文件已变化"));}*state=Some(PartState{source:source.into(),validator});let mut options=tokio::fs::OpenOptions::new();options.write(true).create(true);if append{options.append(true);}else{options.truncate(true);}let mut file=options.open(temp).await.map_err(|_|TransferError::fatal("无法写入下载临时文件"))?;let mut received=if append{offset}else{0};progress.update(task,received,total,false);
     // 16KB 的流式 chunk 逐块写盘会让每次写都派发一次后台阻塞任务；攒到约 1 MiB 再落盘，
     // 块大小对下载吞吐影响明显（尤其镜像单连接本来就快时）。
-    let mut pending:Vec<u8>=Vec::with_capacity(1024*1024);
+    let mut pending = Vec::with_capacity(total.unwrap_or(DOWNLOAD_CHUNK_BUFFER as u64).min(DOWNLOAD_CHUNK_BUFFER as u64) as usize);
     // 低速看门狗：TCP 半开时对端仍会滴流，20 秒读取超时抓不住，需要按时间窗判定。
     let mut window=Instant::now();let mut window_bytes=0u64;
     loop{let next=tokio::select!{_ = cancel.cancelled()=>{if !pending.is_empty(){write_download_chunk(&mut file,&pending).await.map_err(|_|TransferError::fatal("写入或刷新下载文件失败"))?;}return Err(TransferError::fatal("下载已取消"))},r=tokio::time::timeout(Duration::from_secs(20),response.chunk())=>r};let chunk=match next{Ok(Ok(Some(chunk)))=>chunk,Ok(Ok(None))=>break,Ok(Err(e))=>{if !pending.is_empty(){write_download_chunk(&mut file,&pending).await.map_err(|_|TransferError::fatal("写入或刷新下载文件失败"))?;}return Err(TransferError{status:None,retry:None,slow:e.is_timeout(),message:"读取下载数据失败".into()})},Err(_)=>{if !pending.is_empty(){write_download_chunk(&mut file,&pending).await.map_err(|_|TransferError::fatal("写入或刷新下载文件失败"))?;}return Err(TransferError{status:None,retry:None,slow:true,message:"下载读取停滞超时".into()})}};received=received.checked_add(chunk.len()as u64).ok_or_else(||TransferError::fatal("下载大小溢出"))?;if received>FILE_LIMIT||task.size.is_some_and(|n|received>n){return Err(TransferError::fatal("实际下载超过声明大小"));}cancel.check().map_err(TransferError::fatal)?;pending.extend_from_slice(&chunk);window_bytes+=chunk.len()as u64;if pending.len()>=1024*1024{write_download_chunk(&mut file,&pending).await.map_err(|_|TransferError::fatal("写入或刷新下载文件失败"))?;pending.clear();}cancel.check().map_err(TransferError::fatal)?;if window.elapsed()>=SLOW_WINDOW{if window_bytes<SLOW_WINDOW_BYTES{if !pending.is_empty(){write_download_chunk(&mut file,&pending).await.map_err(|_|TransferError::fatal("写入或刷新下载文件失败"))?;pending.clear();}return Err(TransferError{status:None,retry:None,slow:true,message:"下载速度过低，放弃当前来源".into()});}window=Instant::now();window_bytes=0;}progress.update(task,received,total,false);}
-    if !pending.is_empty(){write_download_chunk(&mut file,&pending).await.map_err(|_|TransferError::fatal("写入或刷新下载文件失败"))?;}
-    finalize_download(task,temp,cancel,progress,received,total).await
+    finalize_download(task,temp,file.into_std().await,pending,cancel,progress,received,total).await
 }
-/// 下载临时文件收尾：尺寸 / 摘要复核、sidecar 落盘、原子替换、完成进度。单流与分段共用。
-async fn finalize_download(task:&FileTask,temp:&Path,cancel:&Cancel,progress:&Progress,received:u64,total:Option<u64>)->std::result::Result<(),TransferError>{
-    if task.size.or(total).is_some_and(|n|n!=received){return Err(TransferError{status:None,retry:None,slow:false,message:"下载文件未完整传输".into()});}
-    let mut file=tokio::fs::OpenOptions::new().append(true).open(temp).await.map_err(|_|TransferError::fatal("无法刷新下载临时文件"))?;file.sync_all().await.map_err(|_|TransferError::fatal("提交下载文件失败"))?;drop(file);cancel.check().map_err(TransferError::fatal)?;
-    let temporary=FileTask{path:temp.into(),..task.clone()};if !satisfied_in_context(&temporary,cancel).await.map_err(TransferError::fatal)?{let _=tokio::fs::remove_file(temp).await;return Err(TransferError{status:None,retry:None,slow:false,message:"下载文件大小或摘要校验失败".into()});}if task.sidecar{if let Some(d)=&task.sha1{let cache=task.path.with_extension(format!("{}.hc-sha1",task.path.extension().and_then(|s|s.to_str()).unwrap_or("")));atomic_json(&cache,&json!({"sha1":d}),cancel).map_err(TransferError::fatal)?;}}cancel.check().map_err(TransferError::fatal)?;replace_file(temp,&task.path).map_err(TransferError::fatal)?;progress.update(task,received,Some(received),true);Ok(())
+/// 用原写句柄一次完成尾块、同步、磁盘复核和提交。不能在取消时丢弃仍持有文件的阻塞任务。
+async fn finalize_download(task:&FileTask, temp:&Path, mut file:File, pending:Vec<u8>, cancel:&Cancel, progress:&Progress, received:u64, total:Option<u64>) -> std::result::Result<(),TransferError> {
+    let target = task.clone(); let temp = temp.to_path_buf(); let token = cancel.clone();
+    tokio::task::spawn_blocking(move || {
+        token.check().map_err(TransferError::fatal)?;
+        file.write_all(&pending).map_err(|_|TransferError::fatal("写入或刷新下载文件失败"))?;
+        if target.size.or(total).is_some_and(|n|n!=received) { return Err(TransferError::fatal("下载文件未完整传输")); }
+        file.sync_all().map_err(|_|TransferError::fatal("提交下载文件失败"))?;
+        drop(file);
+        if verified_size(&target,&temp,&token).map_err(TransferError::fatal)? != Some(received) {
+            let _ = fs::remove_file(&temp);
+            return Err(TransferError::fatal("下载文件大小或摘要校验失败"));
+        }
+        if target.sidecar {
+            if let Some(d) = &target.sha1 {
+                let cache = target.path.with_extension(format!("{}.hc-sha1",target.path.extension().and_then(|s|s.to_str()).unwrap_or("")));
+                atomic_json(&cache,&json!({"sha1":d}),&token).map_err(TransferError::fatal)?;
+            }
+        }
+        token.check().map_err(TransferError::fatal)?;
+        replace_file(&temp,&target.path).map_err(TransferError::fatal)
+    }).await.map_err(|_|TransferError::fatal("下载校验任务异常结束"))??;
+    progress.update(task,received,Some(received),true);
+    Ok(())
 }
 /// 分段下载阈值与上限：过小文件分段收益抵不过额外连接；单文件分段数有硬顶。
 const SEGMENT_MIN_BYTES:u64=16*1024*1024;
@@ -275,7 +339,10 @@ const SEGMENT_MAX_CONN:usize=16;
 const SEGMENT_MIN_CHUNK:u64=4*1024*1024;
 /// 单段重试预算。一段失败只补这一段，已经下完的其它段必须继续算数。
 const SEGMENT_ATTEMPTS:u32=3;
-fn download_connections(settings:&Value)->usize{match settings.get("downloadConnections"){Some(v)=>v.as_u64().filter(|n|*n>=1&&*n<=256).map(|n|n as usize).unwrap_or(8),None|Some(Value::Null)=>8}}
+pub(crate) fn download_connections(settings:&Value)->usize {
+    settings.get("downloadConnections").and_then(Value::as_u64)
+        .filter(|n| (1..=256).contains(n)).unwrap_or(8) as usize
+}
 /// 实际段数：用户设置之外再受「每段至少 4 MiB」约束，碎请求越多越容易被单段掉队拖垮。
 fn segment_connections(settings:&Value,total:u64)->usize{
     download_connections(settings).clamp(2,SEGMENT_MAX_CONN).min((total/SEGMENT_MIN_CHUNK).max(2)as usize)
@@ -431,9 +498,9 @@ async fn segmented_transfer(network:&Network,task:&FileTask,temp:&Path,source:&s
         cancel.check().map_err(|e|SegError::Other(TransferError::fatal(e)))?;
     }
     output.flush().await.map_err(|_|SegError::Other(TransferError::fatal("刷新下载临时文件失败")))?;
-    output.sync_all().await.map_err(|_|SegError::Other(TransferError::fatal("提交下载临时文件失败")))?;drop(output);
+    let result = finalize_download(task,temp,output.into_std().await,Vec::new(),cancel,progress,total,Some(total)).await;
     if let Some((parent,name))=segment_slot(temp){drop_segment_files(&parent,&name);}
-    finalize_download(task,temp,cancel,progress,total,Some(total)).await.map_err(SegError::Other)
+    result.map_err(SegError::Other)
 }
 /// 单流与分段的统一入口：满足条件先尝试分段，只有「来源不支持 Range」才退回单流。
 async fn transfer_any(network:&Network,task:&FileTask,temp:&Path,state:&mut Option<PartState>,source:&str,settings:&Value,cancel:&Cancel,progress:&Progress)->std::result::Result<(),TransferError>{
@@ -450,9 +517,15 @@ async fn transfer_any(network:&Network,task:&FileTask,temp:&Path,state:&mut Opti
 }
 async fn download_one(network:&Network,mut task:FileTask,settings:&Value,cancel:&Cancel,progress:&Progress)->Result<()> {
     if task.sha1.is_none()&&task.sha256.is_none(){let cache=task.path.with_extension(format!("{}.hc-sha1",task.path.extension().and_then(|s|s.to_str()).unwrap_or("")));if cache.is_file(){if let Ok(v)=read_json(&cache){if let Ok(d)=checksum(text(&v,"sha1"),40){task.sha1=Some(d);}}}}
-    if satisfied_in_context(&task,cancel).await?{let size=fs::metadata(&task.path).map_err(|_|"读取缓存大小失败")?.len();progress.update(&task,size,Some(size),true);return Ok(());}if local(settings){return Err(format!("本地模式缺少已校验文件：{}；未发起网络请求",task.label));}if task.local_only{return Err(format!("缺少安装器生成的本地依赖：{}",task.label));}if task.urls.is_empty(){return Err(format!("{}缺少下载地址",task.label));}for url in &task.urls{network.url(url)?;}
-    if task.sha1.is_none()&&task.sha256.is_none()&&task.sidecar{let sidecars=task.urls.iter().map(|u|format!("{u}.sha1")).collect::<Vec<_>>();if let Ok(bytes)=fetch_bytes(network,&sidecars,None,1024,cancel).await{if let Ok(s)=std::str::from_utf8(&bytes){if let Some(value)=s.split_whitespace().next(){if let Ok(hash)=checksum(value,40){task.sha1=Some(hash);}}}}cancel.check()?;if satisfied_in_context(&task,cancel).await?{let size=fs::metadata(&task.path).map_err(|_|"读取缓存大小失败")?.len();progress.update(&task,size,Some(size),true);return Ok(());}}
-    mkdir(task.path.parent().ok_or("下载路径没有父目录")?)?;let mut temp=TempPath{path:inside(task.path.parent().ok_or("下载路径无父目录")?,format!(".hcmcl-{}.part",uuid::Uuid::new_v4()))?,committed:false};let mut state=None;let mut last=String::new();
+    if let Some(size) = cached_size(&task,cancel).await? { progress.update(&task,size,Some(size),true); return Ok(()); }
+    if local(settings){return Err(format!("本地模式缺少已校验文件：{}；未发起网络请求",task.label));}if task.local_only{return Err(format!("缺少安装器生成的本地依赖：{}",task.label));}if task.urls.is_empty(){return Err(format!("{}缺少下载地址",task.label));}for url in &task.urls{network.url(url)?;}
+    if task.sha1.is_none()&&task.sha256.is_none()&&task.sidecar{let sidecars=task.urls.iter().map(|u|format!("{u}.sha1")).collect::<Vec<_>>();if let Ok(bytes)=fetch_bytes(network,&sidecars,None,1024,cancel).await{if let Ok(s)=std::str::from_utf8(&bytes){if let Some(value)=s.split_whitespace().next(){if let Ok(hash)=checksum(value,40){task.sha1=Some(hash);}}}}cancel.check()?;if let Some(size)=cached_size(&task,cancel).await?{progress.update(&task,size,Some(size),true);return Ok(());}}
+    let parent = task.path.parent().ok_or("下载路径没有父目录")?.to_path_buf();
+    let mut temp = tokio::task::spawn_blocking(move || -> Result<TempPath> {
+        if !parent.is_dir() { mkdir(&parent)?; }
+        Ok(TempPath { path: inside(&parent,format!(".hcmcl-{}.part",uuid::Uuid::new_v4()))?, committed:false })
+    }).await.map_err(|_| "下载校验任务异常结束")??;
+    let mut state=None;let mut last=String::new();
     // 三重兜底：同一来源按预算重试 → 换下一个候选来源 → 全部来源轮空后再整体重试一轮。
     // 任何单次失败都不再直接终止；只有取消和「所有来源 × 全部轮数」都失败才作为错误上报。
     for pass in 0..DOWNLOAD_PASSES{
@@ -481,7 +554,30 @@ async fn download_one(network:&Network,mut task:FileTask,settings:&Value,cancel:
     Err(format!("缺少必需文件「{}」：{}",task.label,last))
 }
 fn unique_tasks(tasks:Vec<FileTask>)->Result<Vec<FileTask>>{let mut map=BTreeMap::<String,FileTask>::new();for t in tasks{let key=path_key(&t.path);if let Some(old)=map.get_mut(&key){if old.sha1!=t.sha1||old.sha256!=t.sha256||old.size!=t.size{return Err("同一下载目标出现冲突校验元数据".into());}for u in t.urls{if !old.urls.contains(&u){old.urls.push(u);}}}else{map.insert(key,t);}}Ok(map.into_values().collect())}
-async fn batch(network:&Network,tasks:Vec<FileTask>,settings:&Value,cancel:Arc<Cancel>,progress:&Progress)->Result<()> {let tasks=unique_tasks(tasks)?;progress.register(&tasks);let width=concurrency(settings)?;let mut iter=tasks.into_iter();let mut running=JoinSet::new();loop{while running.len()<width{let Some(task)=iter.next()else{break};let n=network.clone();let s=settings.clone();let c=cancel.clone();let p=progress.clone();running.spawn(async move{download_one(&n,task,&s,&c,&p).await});}if running.is_empty(){break;}match running.join_next().await{Some(Ok(Ok(())))=>{},Some(Ok(Err(e)))=>{cancel.stop();while running.join_next().await.is_some(){}return Err(e);},Some(Err(_))=>{cancel.stop();while running.join_next().await.is_some(){}return Err("下载工作任务异常结束".into());},None=>break}}cancel.check()}
+async fn batch(network:&Network,tasks:Vec<FileTask>,settings:&Value,cancel:Arc<Cancel>,progress:&Progress)->Result<()> {
+    let tasks=unique_tasks(tasks)?;
+    progress.register(&tasks);
+    let width=concurrency(settings)?;
+    let settings=Arc::new(settings.clone());
+    let mut iter=tasks.into_iter();
+    let mut running=JoinSet::new();
+    loop {
+        while running.len()<width && cancel.check().is_ok() {
+            let Some(task)=iter.next() else {break};
+            let n=network.clone(); let s=settings.clone(); let c=cancel.clone(); let p=progress.clone();
+            running.spawn(async move { download_one(&n,task,&s,&c,&p).await });
+        }
+        let error = match running.join_next().await {
+            Some(Ok(Ok(()))) => continue,
+            Some(Ok(Err(e))) => e,
+            Some(Err(_)) => "下载工作任务异常结束".into(),
+            None => return cancel.check(),
+        };
+        cancel.stop();
+        while running.join_next().await.is_some() {}
+        return Err(error);
+    }
+}
 pub(crate) async fn version_list(force: bool, root: &Path, settings: &Value) -> Result<Value> {
     let cancel = Cancel::default();
     let network = Network::production()?;
@@ -621,7 +717,50 @@ fn extract_natives_recorded(target:&Path,archives:&[NativeArchive],cancel:&Cance
 // true 为目录；路径由写入点登记，不能扫描并接受未声明的第三方目录树。
 type GeneratedPaths=BTreeMap<String,(String,bool)>;
 fn record_generated(records:&mut GeneratedPaths,relative:&Path,directory:bool)->Result<()>{let mut prefix=PathBuf::new();let parts=relative.components().collect::<Vec<_>>();if parts.is_empty(){return Err("生成文件路径为空".into());}for (index,part) in parts.iter().enumerate(){let Component::Normal(name)=part else{return Err("生成文件路径越界".into());};identifier(name.to_str().ok_or("生成文件路径不是 UTF-8")?)?;prefix.push(name);let path=prefix.to_str().ok_or("生成文件路径不是 UTF-8")?.replace('\\',"/");let is_dir=index+1<parts.len()||directory;let key=path.to_lowercase();if records.get(&key).is_some_and(|(old,kind)|old!=&path||*kind!=is_dir){return Err("生成文件存在大小写或类型冲突".into());}records.insert(key,(path,is_dir));if records.len()>1_000_000{return Err("生成路径数量超过预算".into());}}Ok(())}
-fn asset_tasks(index:&Value,root:&Path,settings:&Value)->Result<Vec<FileTask>>{let objects=index["objects"].as_object().ok_or("资源索引缺少 objects")?;if objects.len()>500000{return Err("资源对象数量超过上限".into());}let mut tasks=Vec::new();for(name,info)in objects{inside(root,Path::new("resources").join(name))?;let hash=checksum(text(info,"hash"),40)?;let size=info["size"].as_u64().filter(|n|*n<=FILE_LIMIT).ok_or("资源大小无效")?;let url=format!("https://resources.download.minecraft.net/{}/{}",&hash[..2],hash);tasks.push(FileTask::info(file_urls(&url,settings)?,inside(root,Path::new("assets/objects").join(&hash[..2]).join(&hash))?,&json!({"size":size,"sha1":hash}),format!("资源 {name}"),"assets")?);}Ok(tasks)}
+fn asset_tasks(index:&Value,root:&Path,settings:&Value)->Result<Vec<FileTask>> {
+    let objects=index["objects"].as_object().ok_or("资源索引缺少 objects")?;
+    if objects.len()>500000 { return Err("资源对象数量超过上限".into()); }
+    if objects.is_empty() { return Ok(Vec::new()); }
+    // 仅在生成只读计划时复用公共前缀。缺失目录下仍逐段检查名称；读缓存、写临时文件、
+    // 提交和旧版资源映射各自重新验证完整路径，不把计划视为文件系统授权。
+    let resources = inside(root,"resources")?;
+    let resources_exist = checked_metadata(&resources,true)?.is_some();
+    let mut resource_prefixes = BTreeMap::new();
+    let base = inside(root,"assets/objects")?;
+    let base_exists = checked_metadata(&base,true)?.is_some();
+    let mut buckets = BTreeMap::new();
+    let mut tasks = Vec::with_capacity(objects.len());
+    let strategy = strategy(settings,"downloadSource")?;
+    for (name,info) in objects {
+        let mut target = resources.clone();
+        let mut exists = resources_exist;
+        for part in Path::new(name).components() {
+            let Component::Normal(segment) = part else { return Err("文件路径越界".into()); };
+            identifier(segment.to_str().ok_or("文件路径不是 UTF-8")?)?;
+            if exists {
+                target.push(segment);
+                exists = match resource_prefixes.entry(target.clone()) {
+                    std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::btree_map::Entry::Vacant(entry) => *entry.insert(checked_metadata(&target,true)?.is_some()),
+                };
+            }
+        }
+        let hash = checksum(text(info,"hash"),40)?;
+        let size = info["size"].as_u64().filter(|n| *n<=FILE_LIMIT).ok_or("资源大小无效")?;
+        let prefix = &hash[..2];
+        let bucket = base.join(prefix);
+        let present = match buckets.entry([hash.as_bytes()[0],hash.as_bytes()[1]]) {
+            std::collections::btree_map::Entry::Occupied(e) => *e.get(),
+            std::collections::btree_map::Entry::Vacant(e) => *e.insert(base_exists && checked_metadata(&bucket,true)?.is_some()),
+        };
+        let path = bucket.join(&hash);
+        if present { no_link(&path)?; }
+        let url = format!("https://resources.download.minecraft.net/{prefix}/{hash}");
+        let urls = ordered(&url,&format!("{MIRROR}/assets/{hash}"),strategy);
+        tasks.push(FileTask { urls,path,sha1:Some(hash),sha256:None,size:Some(size),label:format!("资源 {name}"),phase:"assets",sidecar:false,local_only:false });
+    }
+    Ok(tasks)
+}
 fn map_assets(index:&Value,index_id:&str,root:&Path,cancel:&Cancel)->Result<()>{map_assets_to(index,index_id,root,root,cancel)}
 fn map_assets_to(index:&Value,index_id:&str,root:&Path,run:&Path,cancel:&Cancel)->Result<()>{let virtual_assets=index["virtual"].as_bool().unwrap_or(false);let resources=index["map_to_resources"].as_bool().unwrap_or(false);if !virtual_assets&&!resources{return Ok(());}let objects=index["objects"].as_object().ok_or("资源索引缺少 objects")?;for(name,info)in objects{cancel.check()?;let hash=checksum(text(info,"hash"),40)?;let source=inside(root,Path::new("assets/objects").join(&hash[..2]).join(&hash))?;for relative in[virtual_assets.then(||Path::new("assets/virtual").join(index_id).join(name)),resources.then(||Path::new("resources").join(name))].into_iter().flatten(){let target=inside(if relative.starts_with("resources"){run}else{root},relative)?;let t=FileTask::info(Vec::new(),target.clone(),&json!({"size":info["size"],"sha1":hash}),name.into(),"assets")?;if satisfied(&t,cancel)?{continue;}let expected=FileTask::info(Vec::new(),source.clone(),&json!({"size":info["size"],"sha1":hash}),name.into(),"assets")?;if !satisfied(&expected,cancel)?{return Err("资源映射源文件校验失败".into());}copy_checked(&source,&target,cancel)?;if !satisfied(&t,cancel)?{return Err("资源映射目标校验失败".into());}}}Ok(())}
 async fn install_with_publish(network:&Network,mut version:Value,root:&Path,settings:&Value,cancel:Arc<Cancel>,progress:&Progress,publish:bool)->Result<Value>{let id=identifier(text(&version,"id"))?.to_string();let mut plan=collect_plan(&version,root,settings)?;let mut index_json=None;if !plan.index.is_empty(){let info=&version["assetIndex"];let path=inside(root,Path::new("assets/indexes").join(format!("{}.json",plan.index)))?;let urls=if text(info,"url").is_empty(){Vec::new()}else{file_urls(text(info,"url"),settings)?};let mut t=FileTask::info(urls,path.clone(),info,format!("资源索引 {}",plan.index),"assets")?;t.local_only=t.urls.is_empty();progress.register(&[t.clone()]);download_one(network,t,settings,&cancel,progress).await?;let data=read_json(&path)?;plan.tasks.extend(asset_tasks(&data,root,settings)?);index_json=Some(data);}batch(network,plan.tasks,settings,cancel.clone(),progress).await?;cancel.check()?;let native_root=root.to_path_buf();let native_id=id.clone();let native_files=plan.natives.clone();let c=cancel.clone();tokio::task::spawn_blocking(move||extract_natives(&native_root,&native_id,&native_files,&c)).await.map_err(|_|"原生解压工作异常")??;if let Some(data)=index_json{let root=root.to_path_buf();let index=plan.index.clone();let c=cancel.clone();tokio::task::spawn_blocking(move||map_assets(&data,&index,&root,&c)).await.map_err(|_|"资源映射工作异常")??;}cancel.check()?;let base=if text(&version,"clientVersion").is_empty(){id.clone()}else{text(&version,"clientVersion").to_string()};version["clientVersion"]=json!(base);if let Some(map)=version.as_object_mut(){map.remove("inheritsFrom");}if publish { atomic_json(&version_path(root,&id)?,&version,&cancel)?; } Ok(json!({"versionId":id,"assetIndex":plan.index,"nativePlatform":if cfg!(target_os="android"){"android-unadapted"}else{os_name()},"desktopNativesSkipped":plan.android_natives_skipped}))}
@@ -793,6 +932,33 @@ pub async fn call(app:&tauri::AppHandle,channel:&str,args:&[Value],settings:&Val
     }
     impl Drop for HttpFixture{fn drop(&mut self){self.stopped.store(true,Ordering::SeqCst);if let Some(w)=self.worker.take(){w.join().unwrap();}}}
     fn task(server:&HttpFixture,root:&Path,name:&str,body:&[u8])->FileTask{FileTask::info(vec![server.url(&format!("/{name}"))],root.join(name),&json!({"sha1":hex_sha1(body),"size":body.len()}),name.into(),"libraries").unwrap()}
+    #[test]
+    fn asset_plan_checks_missing_path_segments_mirrors_and_cache_contents() {
+        let t = Temp::new();
+        let digest = hex_sha1(b"test");
+        let object = json!({"hash":digest.to_uppercase(),"size":4});
+        for name in ["missing/../outside","missing/CON/file","/absolute","missing/bad:name"] {
+            let index = json!({"objects":{(name):object}});
+            assert!(asset_tasks(&index,&t.root,&json!({})).is_err(),"{name}");
+        }
+        let index = json!({"objects":{"sounds/a":object,"sounds/b":object}});
+        let settings = json!({"downloadSource":"mirror-first"});
+        let tasks = unique_tasks(asset_tasks(&index,&t.root,&settings).unwrap()).unwrap();
+        assert_eq!(tasks.len(),1);
+        let task = &tasks[0];
+        let url = format!("https://resources.download.minecraft.net/{}/{digest}",&digest[..2]);
+        assert_eq!(task.urls,file_urls(&url,&settings).unwrap());
+        assert_eq!(task.path,t.root.join("assets/objects").join(&digest[..2]).join(&digest));
+        let cancel = Cancel::default();
+        atomic_bytes(&task.path,b"test",&cancel).unwrap();
+        assert_eq!(verified_size(task,&task.path,&cancel).unwrap(),Some(4));
+        fs::write(&task.path,b"oops").unwrap();
+        assert_eq!(verified_size(task,&task.path,&cancel).unwrap(),None);
+        let mut conflict = index;
+        conflict["objects"]["sounds/b"]["size"] = json!(5);
+        assert!(unique_tasks(asset_tasks(&conflict,&t.root,&settings).unwrap()).is_err());
+    }
+
     fn zip(path:&Path,entries:&[(&str,&[u8])]){let mut z=zip::ZipWriter::new(File::create(path).unwrap());for(name,body)in entries{z.start_file(*name,zip::write::FileOptions::default()).unwrap();z.write_all(body).unwrap();}z.finish().unwrap();}
     #[tokio::test]
     async fn pack_build_stages_natives_and_legacy_resources_with_exact_receipts(){
