@@ -3821,3 +3821,23 @@ CurseForge 随机抽取。更新版本号至 `0.8.8-dev4` 并打包 Windows x64�
 - 五个版本文件均为 `0.9.1-dev4`，Android `versionCode` 递增到 `10060`。锁文件调整后在 Windows x64 用本地 Tauri CLI 再次执行 `tauri build --bundles nsis`。构建仍有原有的 112 条 Rust 警告和 PDB 同名提示。
 - 最终安装包：`src-tauri/target/release/bundle/nsis/HungerCat MineCraft Launcher_0.9.1-dev4_x64-setup.exe`，**17,826,659 字节（17.00 MiB）**，SHA-256 `3D4BB302821E34EEDA620E61B24E9B1A9684F5187B788F49E58C16995B9C37BA`，未签名。`7z t` 通过（12 项），安装包和主程序的 FileVersion / ProductVersion 均为 `0.9.1-dev4`。解包后主程序与两个 EasyTier 内核均为 `0x8664`，内核与资源逐字节相同，主程序与 release 目录的文件只差 Tauri `UNK` → `NSS` 标记。完整性检查 50 项、0 Low。
 - 已清理本轮临时目录。未运行安装或覆盖升级，未实机启动游戏，未在 GitHub Actions 或其他平台构建；未提交、推送或发布。
+
+## 123. 0.9.1 正式版、全平台架构构建与发版（2027-01-02，UTC+08:00）
+
+**版本与发布说明**：
+
+- 五处版本文件中六处产品版本由 `0.9.1-dev4` 更新为 `0.9.1`，Android `versionCode` 由 10060 递增至 10070。`CHANGELOG.md` 新增 `0.9.1` 正式版小节，汇总 dev1–dev4 的整合包与社区下载源、启动与内存优化、Node.js 26.15.1；保留 dev 小节。`README.md` 最新版本切到正式版，`AGENTS.md` 同步当前版本和 `plan.md` 索引。
+- 发布提交 `de9ef455b2878ca7d8f0a9fe98d767059c9481ca` 纳入 0.9.1-dev1 至 0.9.1-dev4 的既有成果及本次正式版更新。`main` 和轻量标签 `v0.9.1` 均指向该提交；Git HTTPS 使用 OpenSSL 与系统根证书，首次推送连接重置后重试成功，未关闭证书校验。
+
+**本地验证**：
+
+- `npm run typecheck`、`npm run build:plugins` 通过；全部 28 个 `scripts/test-*.mjs` 为 **493 通过 / 0 失败**。`cargo check --manifest-path src-tauri/Cargo.toml --locked --lib` 通过，锁定的包版本为 `0.9.1`。开发版各轮的 Rust 定向及联网验证保留在第 117–122 节。
+- 本机 Windows x64 预检执行 `npx.cmd tauri build --bundles nsis,msi` 成功：NSIS **17,826,440 B**，SHA-256 `6A6BCF829A30173ADA1896661E4D0E1C95A2656FF6660651F3E259F6877D2779`；MSI **25,595,904 B**，SHA-256 `E1A8A6C4C720C552458051DE0AA8C665B3B98BAC8B994B529FEDE761D8B4C659`。两个包 `7z t` 通过；NSIS 解包与 MSI 管理安装提取的主程序、EasyTier core / cli 均为 PE `0x8664`。Release 构建仍有 112 条 Rust 警告和 lib/bin 的 PDB 同名提示；本地包只作预检，不是 GitHub Release 附件。
+
+**全平台构建与发布**：
+
+- 推送标签触发 `.github/workflows/build-tauri.yml` 的 run `53287262271`（[查看运行](https://github.com/JOHNNY-beep456/HungerCat_MineCraft_Launcher/actions/runs/53287262271)），2027-01-02 10:53:11–11:35:16 UTC 执行并 **全部成功**：Windows x64 / x86 / arm64、Linux x86_64 / aarch64 / armv7l、macOS (x86_64 + aarch64)、Store 上传包和 Draft Release 汇总共 9 个 job 通过。
+- 矩阵产出 Windows 三架构各自的 NSIS、MSI、便携 ZIP（附 `.sha256`）和自签 MSIX（附 `.cer`）；Linux x86_64 / aarch64 的 `.deb` 与 AppImage、armv7l 的 `.deb`；macOS x64 / aarch64 的 `.dmg`。`hcmcl-store-upload`（`.msixbundle` / `.msixupload`）只留在 Actions Artifacts，未混入 Release。
+- Draft Release 正文与 `CHANGELOG.md` 的 `0.9.1` 条目逐字一致；25 个附件全部为 `uploaded`，覆盖上述安装包与便携校验文件。下载 x64 / x86 / arm64 三份 `.sha256`，均与对应便携 ZIP 的 GitHub SHA-256 摘要一致。Release `v0.9.1` 已发布为正式、非预发布、Latest，发布时间 **2027-01-02 11:36:29 UTC**；正文未改写。Windows x64 发布版 NSIS 为 17,767,097 B，SHA-256 `5BC586066149DF246E57F785751FDB1A66BE5A406A0C8F78E13CCF66B6929888`。
+
+**范围与边界**：Android 本轮未由桌面发布工作流构建或上传，Store 提交包也未上传到 Partner Center。已核对 CI 各 job 成功、附件名称与元数据、便携 ZIP 摘要和发布状态；未逐一下载或在实机安装各平台包，本轮未启动 Minecraft、登录真实账号或复测完整联网下载。文档回填单独提交 `main`，不移动 `v0.9.1` 标签。发布检查用临时 CA 和验证目录已清理。
